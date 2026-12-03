@@ -77,10 +77,27 @@
       <section class="launch-group" aria-label="Autos virtuales 3D">
         <div class="group-head">
           <strong>🚗 Autos Virtuales 3D</strong>
+          <span class="status-chip">Elegí el mapa</span>
+        </div>
+        <div class="maps-grid" role="group" aria-label="Selector de mapa 3D">
+          <button class="map-card active" data-map="balcony" type="button">
+            <span class="m-ico">🏙️</span>
+            <span class="m-txt">
+              <strong>Balcón Urbano</strong>
+              <small>Balcón clásico frente a la avenida.</small>
+            </span>
+          </button>
+          <button class="map-card" data-map="puente-illia" type="button">
+            <span class="m-ico">🌉</span>
+            <span class="m-txt">
+              <strong>Puente Dr. Arturo Illia (MdP)</strong>
+              <small>Av. Peralta Ramos · Vista 360° ambos lados + peatones.</small>
+            </span>
+          </button>
         </div>
         <div class="launch-actions">
           <button id="btn-mr" class="btn primary" type="button">🪟 Realidad Mixta 3D (Caminá por tu balcón real)</button>
-          <button id="btn-vr" class="btn secondary" type="button">🥽 VR (Balcón Virtual · Stick izq para caminar)</button>
+          <button id="btn-vr" class="btn secondary" type="button">🥽 VR (Mapa Virtual · Stick izq para caminar)</button>
           <button id="btn-desktop" class="btn ghost" type="button">💻📱 Jugar en PC o Celular (3D · WASD / Táctil)</button>
         </div>
       </section>
@@ -100,6 +117,7 @@
       <div class="hud-right">
         <span id="d-round" class="pill">Ronda 1</span>
         <span id="d-lives" class="lives">♥♥♥</span>
+        <button id="d-flip-view" class="mini-btn flip-btn hidden" type="button" title="Girar 180° para mirar el otro lado del puente (Q)">🔄 Otro lado</button>
         <button id="d-restart" class="mini-btn" type="button">🔄</button>
         <button id="d-menu" class="mini-btn" type="button">Menú</button>
       </div>

@@ -58,29 +58,187 @@ export async function createCarVision(basePath = './vision/', { threshold = 0.32
   };
 }
 
+const BACK_RE = /\b(back|rear|environment|trasera|posterior)\b/i;
+const FRONT_RE = /\b(front|user|selfie|frontal|facetime)\b/i;
+const ULTRAWIDE_RE = /(ultra[\s-]*wide|gran\s*angular|super[\s-]*wide|0\.[56]x|\bwide\s*angle\b)/i;
+const AUX_BAD_RE = /\b(macro|depth|profundidad|tof|ir|infrared|mono|monochrome|bokeh)\b/i;
+const TELE_RE = /\b(tele|telephoto|periscope|3x|5x|10x)\b/i;
+const MAIN_GOOD_RE = /\b(main|principal|triple|dual\s*wide|back\s*camera|rear\s*camera)\b/i;
+const PREF_CAM_KEY = 'la-lleca.preferredCameraId';
+
+export function scoreBackCamera(device, index = 0) {
+  const label = (device?.label || '').trim();
+  const caps = typeof device?.getCapabilities === 'function' ? device.getCapabilities() : null;
+  const facing = Array.isArray(caps?.facingMode) ? caps.facingMode : [];
+
+  const isFront = facing.includes('user') || (!facing.includes('environment') && FRONT_RE.test(label));
+  if (isFront) return -10000;
+
+  const isBack = facing.includes('environment') || BACK_RE.test(label);
+  let score = isBack ? 1000 : 0;
+
+  if (ULTRAWIDE_RE.test(label)) score -= 600;
+  if (AUX_BAD_RE.test(label)) score -= 700;
+  if (TELE_RE.test(label)) score -= 250;
+  if (MAIN_GOOD_RE.test(label)) score += 150;
+
+  // Android Camera2 API: "camera2 0, facing back" is almost always the primary 1x sensor;
+  // higher indices (2, 3, 4...) are typically ultra-wide, macro, or telephoto.
+  const cam2 = label.match(/camera2\s+(\d+)/i);
+  if (cam2) {
+    const idNum = Number(cam2[1]);
+    if (idNum === 0) score += 300;
+    else score -= idNum * 25;
+  }
+
+  if (caps) {
+    if (Array.isArray(caps.focusMode) && caps.focusMode.includes('continuous')) {
+      score += 80;
+    }
+    const mp = ((caps.width?.max || 0) * (caps.height?.max || 0)) / 1e6;
+    if (mp > 0) score += Math.min(120, mp * 10);
+  }
+
+  return score - index * 0.1;
+}
+
+export function pickBestBackCamera(devices) {
+  if (!Array.isArray(devices) || devices.length === 0) return null;
+  let best = null;
+  let bestScore = -Infinity;
+  devices.forEach((d, idx) => {
+    if (!d.deviceId) return;
+    const s = scoreBackCamera(d, idx);
+    if (s > bestScore) {
+      bestScore = s;
+      best = d;
+    }
+  });
+  return bestScore > 0 ? { device: best, score: bestScore } : null;
+}
+
+export function getSavedCameraId() {
+  try {
+    return localStorage.getItem(PREF_CAM_KEY) || null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveCameraId(deviceId) {
+  try {
+    if (deviceId) localStorage.setItem(PREF_CAM_KEY, deviceId);
+    else localStorage.removeItem(PREF_CAM_KEY);
+  } catch {}
+}
+
 export async function listVideoDevices() {
   if (!navigator.mediaDevices?.enumerateDevices) return [];
   const devices = await navigator.mediaDevices.enumerateDevices();
   return devices.filter((d) => d.kind === 'videoinput');
 }
 
-export async function openCameraStream(deviceId = null) {
-  if (!navigator.mediaDevices?.getUserMedia) {
-    throw new Error('Este navegador no permite acceso a la cámara (requiere HTTPS).');
-  }
-  const videoConstraints = deviceId
-    ? { deviceId: { exact: deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } }
-    : { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } };
-
+async function requestStreamWithConstraints(videoConstraints) {
   try {
     return await navigator.mediaDevices.getUserMedia({ audio: false, video: videoConstraints });
   } catch (err) {
-    // Fallback if facingMode/deviceId constraints were rejected on desktop/Quest
-    if (deviceId || err?.name === 'OverconstrainedError') {
+    if (err?.name === 'OverconstrainedError') {
       return await navigator.mediaDevices.getUserMedia({ audio: false, video: true });
     }
     throw err;
   }
+}
+
+export async function openCameraStream(deviceId = null) {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    throw new Error('Este navegador no permite acceso a la cámara (requiere HTTPS).');
+  }
+
+  // If caller asked for a specific camera, open it directly
+  if (deviceId) {
+    try {
+      return await requestStreamWithConstraints({
+        deviceId: { exact: deviceId },
+        width: { ideal: 1920 },
+        height: { ideal: 1080 }
+      });
+    } catch {
+      return await requestStreamWithConstraints({
+        facingMode: { ideal: 'environment' },
+        width: { ideal: 1920 },
+        height: { ideal: 1080 }
+      });
+    }
+  }
+
+  // If permission was already granted, labels/deviceIds are visible before opening a stream
+  const preDevices = await listVideoDevices();
+  const hasLabels = preDevices.some((d) => d.deviceId && d.label);
+
+  const savedId = getSavedCameraId();
+  if (savedId && preDevices.some((d) => d.deviceId === savedId)) {
+    try {
+      return await requestStreamWithConstraints({
+        deviceId: { exact: savedId },
+        width: { ideal: 1920 },
+        height: { ideal: 1080 }
+      });
+    } catch {
+      saveCameraId(null);
+    }
+  }
+
+  if (hasLabels && preDevices.length > 1) {
+    const picked = pickBestBackCamera(preDevices);
+    if (picked?.device?.deviceId) {
+      try {
+        return await requestStreamWithConstraints({
+          deviceId: { exact: picked.device.deviceId },
+          width: { ideal: 1920 },
+          height: { ideal: 1080 }
+        });
+      } catch {
+        // fall through to generic environment request
+      }
+    }
+  }
+
+  // Initial request (also unlocks device labels on first permission grant)
+  const initialStream = await requestStreamWithConstraints({
+    facingMode: { ideal: 'environment' },
+    width: { ideal: 1920 },
+    height: { ideal: 1080 }
+  });
+
+  // Re-check enumerated cameras now that permission is granted:
+  // Android Chrome often defaults facingMode:'environment' to the ultra-wide rear lens.
+  const devices = await listVideoDevices();
+  if (devices.length <= 1) return initialStream;
+
+  const activeId = initialStream.getVideoTracks()[0]?.getSettings?.().deviceId;
+  const activeIdx = devices.findIndex((d) => d.deviceId === activeId);
+  const activeScore = activeIdx >= 0 ? scoreBackCamera(devices[activeIdx], activeIdx) : -Infinity;
+  const picked = pickBestBackCamera(devices);
+
+  if (picked?.device?.deviceId && picked.device.deviceId !== activeId && picked.score > activeScore + 10) {
+    // Release initial stream first so Android Camera2 HAL allows opening the primary lens
+    for (const t of initialStream.getTracks()) t.stop();
+    try {
+      return await requestStreamWithConstraints({
+        deviceId: { exact: picked.device.deviceId },
+        width: { ideal: 1920 },
+        height: { ideal: 1080 }
+      });
+    } catch {
+      return await requestStreamWithConstraints({
+        facingMode: { ideal: 'environment' },
+        width: { ideal: 1920 },
+        height: { ideal: 1080 }
+      });
+    }
+  }
+
+  return initialStream;
 }
 
 // Multi-frame smoothed tracker for real detected cars (works in normalized 0..1 or angular coords)

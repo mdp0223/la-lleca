@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import { StreetSystem } from './environment.js';
+import { StreetSystem, MAPS } from './environment.js';
 import { XRHud } from './xr-hud.js';
 import { LaLlecaGame, MODES } from './game.js';
-import { createCarVision, listVideoDevices, openCameraStream } from './vision.js';
+import { createCarVision, listVideoDevices, openCameraStream, saveCameraId } from './vision.js';
 import { Camera2DGame } from './camera-2d.js';
 import { CameraXRGame } from './camera-xr.js';
 import './style.css';
@@ -19,15 +19,13 @@ const scene = new THREE.Scene();
 const vrSkyColor = new THREE.Color(0x0f172a);
 scene.background = vrSkyColor;
 
-const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.1, 140);
+const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.1, 220);
 camera.position.set(0, 1.62, 0.2);
 
-// Player rig allows smooth balcony walking in VR (stick) while keeping 6DoF free in MR!
+// Player rig allows smooth walking in VR (stick) while keeping 6DoF free in MR!
 const playerRig = new THREE.Group();
 scene.add(playerRig);
 playerRig.add(camera);
-
-const BALCONY_BOUNDS = { minX: -3.2, maxX: 3.2, minZ: -0.82, maxZ: 0.95 };
 
 // Lighting
 scene.add(new THREE.HemisphereLight(0xcbd5e1, 0x334155, 1.1));
@@ -59,6 +57,7 @@ let currentSession = null;
 let isMRSession = false;
 let desktopPlaying = false;
 let desktopCrouch = false;
+let viewBaseYaw = 0;
 let desktopYaw = 0;
 let desktopPitch = -0.26;
 const mouseNdc = new THREE.Vector2(0, 0);
@@ -97,6 +96,31 @@ document.querySelectorAll('.mode-card').forEach((card) => {
     selectedMode = card.dataset.mode;
   });
 });
+
+let selectedMap = 'balcony';
+const dFlipBtn = document.getElementById('d-flip-view');
+document.querySelectorAll('.map-card').forEach((card) => {
+  card.addEventListener('click', () => {
+    document.querySelectorAll('.map-card').forEach((c) => c.classList.remove('active'));
+    card.classList.add('active');
+    selectedMap = card.dataset.map;
+  });
+});
+
+function applySelectedMap(isMR = false) {
+  const mapId = isMR ? 'balcony' : selectedMap;
+  street.setMap(mapId);
+  const cfg = MAPS[mapId] || MAPS.balcony;
+  vrSkyColor.setHex(cfg.skyColor);
+  scene.background = isMR ? null : vrSkyColor;
+  dFlipBtn.classList.toggle('hidden', !cfg.canLook360);
+}
+
+function flipBridgeView() {
+  if (!street.getMapConfig().canLook360) return;
+  viewBaseYaw += Math.PI;
+  desktopYaw += Math.PI;
+}
 
 // Initialize Camera XR and Camera 2D engines
 const cameraXR = new CameraXRGame(scene, hud, {
@@ -146,6 +170,9 @@ async function ensureCameraStream(deviceId = null) {
   const stream = await openCameraStream(deviceId);
   aiState.stream = stream;
   aiState.devices = await listVideoDevices();
+  const activeId = stream.getVideoTracks()[0]?.getSettings?.().deviceId;
+  const activeIdx = aiState.devices.findIndex((d) => d.deviceId === activeId);
+  if (activeIdx >= 0) aiState.deviceIdx = activeIdx;
 
   if (!aiState.videoEl) {
     const v = document.createElement('video');
@@ -159,7 +186,9 @@ async function ensureCameraStream(deviceId = null) {
   for (let i = 0; i < 40 && !aiState.videoEl.videoWidth; i++) {
     await new Promise((r) => setTimeout(r, 80));
   }
-  aiStatus.textContent = `✅ Cámara ${aiState.videoEl.videoWidth}×${aiState.videoEl.videoHeight}`;
+  const activeLabel = aiState.devices[aiState.deviceIdx]?.label || '';
+  const suffix = activeLabel ? ` · ${activeLabel}` : '';
+  aiStatus.textContent = `✅ Cámara ${aiState.videoEl.videoWidth}×${aiState.videoEl.videoHeight}${suffix}`;
   return stream;
 }
 
@@ -171,11 +200,15 @@ async function cycleCameraDevice() {
       camera2D.setBanner('Solo se detectó 1 cámara en este dispositivo', 2.2);
       return;
     }
-    aiState.deviceIdx = (aiState.deviceIdx + 1) % devices.length;
+    const activeId = aiState.stream?.getVideoTracks?.()[0]?.getSettings?.().deviceId;
+    const currentIdx = devices.findIndex((d) => d.deviceId === activeId);
+    aiState.deviceIdx = ((currentIdx >= 0 ? currentIdx : aiState.deviceIdx) + 1) % devices.length;
     const chosen = devices[aiState.deviceIdx];
+    saveCameraId(chosen.deviceId);
     const stream = await ensureCameraStream(chosen.deviceId);
     camera2D.setVideoSource({ stream });
-    camera2D.setBanner(`Cámara: ${chosen.label || `#${aiState.deviceIdx + 1}`}`, 2.2);
+    const dims = aiState.videoEl?.videoWidth ? ` (${aiState.videoEl.videoWidth}×${aiState.videoEl.videoHeight})` : '';
+    camera2D.setBanner(`Cámara ${aiState.deviceIdx + 1}/${devices.length}: ${chosen.label || `#${aiState.deviceIdx + 1}`}${dims}`, 2.6);
   } catch (err) {
     camera2D.setBanner(`No se pudo cambiar cámara: ${err.message}`, 3);
   }
@@ -336,8 +369,9 @@ async function startXR(sessionMode, kind = 'virtual') {
     isMRSession = sessionMode === 'immersive-ar';
     desktopPlaying = false;
     playerRig.position.set(0, 0, 0);
+    playerRig.rotation.set(0, 0, 0);
 
-    scene.background = isMRSession ? null : vrSkyColor;
+    applySelectedMap(isMRSession);
     renderer.setClearAlpha(isMRSession ? 0 : 1);
     street.setMRMode(isMRSession);
     hud.setVisible(true);
@@ -399,15 +433,21 @@ btnDesktop.addEventListener('click', () => {
   mobileCrouchToggle = false;
   desktopCrouch = false;
   playerRig.position.set(0, 0, 0);
-  camera.position.set(0, 1.62, 0.2);
+  playerRig.rotation.set(0, 0, 0);
+  applySelectedMap(false);
+  const isBridge = selectedMap === 'puente-illia';
+  camera.position.set(0, 1.62, isBridge ? 0 : 0.2);
+  viewBaseYaw = 0;
   desktopYaw = 0;
-  desktopPitch = -0.26;
-  scene.background = vrSkyColor;
+  desktopPitch = isBridge ? -0.34 : -0.26;
   street.setMRMode(false);
   hud.setVisible(false);
   overlay.classList.add('hidden');
   desktopHud.classList.remove('hidden');
   game.start(selectedMode);
+  if (isBridge) {
+    game.setBanner('🌉 Puente Dr. Arturo Illia · Tocá "Otro lado" (o Q) / arrastrá para mirar ambos lados', 5);
+  }
 });
 
 // Desktop / Mobile 3D HUD buttons & controls
@@ -417,6 +457,7 @@ document.getElementById('d-menu').addEventListener('click', () => {
   overlay.classList.remove('hidden');
 });
 document.getElementById('d-restart').addEventListener('click', () => game.start(game.mode));
+dFlipBtn.addEventListener('click', () => flipBridgeView());
 
 document.querySelectorAll('#desktop-hud .d-mode-btn').forEach((btn) => {
   btn.addEventListener('click', () => game.setMode(btn.dataset.mode));
@@ -450,8 +491,9 @@ window.addEventListener('mousemove', (e) => {
   if (!desktopPlaying) return;
   mouseNdc.x = (e.clientX / window.innerWidth) * 2 - 1;
   mouseNdc.y = -(e.clientY / window.innerHeight) * 2 + 1;
-  desktopYaw = -mouseNdc.x * 0.65;
-  desktopPitch = -0.26 + mouseNdc.y * 0.32;
+  const can360 = street.getMapConfig().canLook360;
+  desktopYaw = viewBaseYaw - mouseNdc.x * (can360 ? 0.95 : 0.65);
+  desktopPitch = (can360 ? -0.34 : -0.26) + mouseNdc.y * 0.36;
 });
 
 canvas.addEventListener('pointerdown', (e) => {
@@ -483,8 +525,13 @@ canvas.addEventListener('pointermove', (e) => {
   touchDrag.lastX = e.clientX;
   touchDrag.lastY = e.clientY;
   touchDrag.moved += Math.hypot(dx, dy);
-  desktopYaw = THREE.MathUtils.clamp(desktopYaw - dx * 0.0045, -1.2, 1.2);
-  desktopPitch = THREE.MathUtils.clamp(desktopPitch - dy * 0.0038, -0.78, 0.25);
+  if (street.getMapConfig().canLook360) {
+    desktopYaw -= dx * 0.0052;
+    viewBaseYaw = desktopYaw;
+  } else {
+    desktopYaw = THREE.MathUtils.clamp(desktopYaw - dx * 0.0045, -1.2, 1.2);
+  }
+  desktopPitch = THREE.MathUtils.clamp(desktopPitch - dy * 0.0038, -0.92, 0.3);
 });
 
 canvas.addEventListener('pointerup', (e) => {
@@ -511,6 +558,7 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyD' || e.code === 'ArrowRight') moveState.right = true;
   if (e.code === 'KeyW' || e.code === 'ArrowUp') moveState.fwd = true;
   if (e.code === 'KeyS' || e.code === 'ArrowDown') moveState.back = true;
+  if (e.code === 'KeyQ' || e.code === 'KeyE') flipBridgeView();
   if (e.key === '1') game.setMode('red-only');
   if (e.key === '2') game.setMode('police-stealth');
   if (e.key === '3') game.setMode('chaos');
@@ -578,19 +626,30 @@ renderer.setAnimationLoop(() => {
         if (xrModeKind === 'camera-ai') {
           if (isLeft) cameraXR.nudgeCalibration(axX, axY, dt);
         } else if (!isMRSession && isLeft) {
-          // VR virtual balcony smooth locomotion via left thumbstick!
+          // VR virtual balcony / bridge smooth locomotion via left thumbstick (head-relative!)
           if (Math.abs(axX) > 0.18 || Math.abs(axY) > 0.18) {
-            const speed = 2.6;
+            const bounds = street.getMapConfig().bounds;
+            const speed = 2.8;
+            const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(headWorldQuat);
+            fwd.y = 0;
+            if (fwd.lengthSq() < 0.01) fwd.set(0, 0, -1);
+            fwd.normalize();
+            const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
             playerRig.position.x = THREE.MathUtils.clamp(
-              playerRig.position.x + axX * speed * dt,
-              BALCONY_BOUNDS.minX,
-              BALCONY_BOUNDS.maxX
+              playerRig.position.x + (right.x * axX - fwd.x * axY) * speed * dt,
+              bounds.minX,
+              bounds.maxX
             );
             playerRig.position.z = THREE.MathUtils.clamp(
-              playerRig.position.z + axY * speed * dt,
-              BALCONY_BOUNDS.minZ,
-              BALCONY_BOUNDS.maxZ
+              playerRig.position.z + (right.z * axX - fwd.z * axY) * speed * dt,
+              bounds.minZ,
+              bounds.maxZ
             );
+          }
+        } else if (!isMRSession && !isLeft && street.getMapConfig().canLook360) {
+          // Right thumbstick smooth turn on 360° bridge map
+          if (Math.abs(axX) > 0.22) {
+            playerRig.rotation.y -= axX * 1.9 * dt;
           }
         } else if (isMRSession && (Math.abs(axX) > 0.35 || Math.abs(axY) > 0.35)) {
           // MR virtual cars: fine-tune street alignment with stick while walking physically in 6DoF!
@@ -620,28 +679,35 @@ renderer.setAnimationLoop(() => {
       }
     }
     hud.highlightButton(hoveredHudBtn);
-    hud.followPlayer(headWorldPos, headWorldQuat, dt, isMRSession);
+    hud.followPlayer(headWorldPos, headWorldQuat, dt, isMRSession, street.getMapConfig().canLook360);
 
     if (xrModeKind === 'camera-ai') {
       cameraXR.update(dt, xrCam);
     } else {
+      street.update(dt, headWorldPos);
       game.update(dt, headWorldPos, true, false);
     }
   } else if (!camera2D.active) {
-    // PC / Mobile smooth walking along virtual balcony
-    const walkSpeed = 2.8;
-    const dx = (moveState.right ? 1 : 0) - (moveState.left ? 1 : 0);
-    const dz = (moveState.back ? 1 : 0) - (moveState.fwd ? 1 : 0);
-    if (dx !== 0 || dz !== 0) {
+    // PC / Mobile smooth camera-relative walking along balcony or bridge
+    const bounds = street.getMapConfig().bounds;
+    const walkSpeed = street.mapId === 'puente-illia' ? 3.2 : 2.8;
+    const strafe = (moveState.right ? 1 : 0) - (moveState.left ? 1 : 0);
+    const forwardInput = (moveState.fwd ? 1 : 0) - (moveState.back ? 1 : 0);
+    if (strafe !== 0 || forwardInput !== 0) {
+      const yaw = camera.rotation.y;
+      const fwdX = -Math.sin(yaw);
+      const fwdZ = -Math.cos(yaw);
+      const rightX = Math.cos(yaw);
+      const rightZ = -Math.sin(yaw);
       camera.position.x = THREE.MathUtils.clamp(
-        camera.position.x + dx * walkSpeed * dt,
-        BALCONY_BOUNDS.minX,
-        BALCONY_BOUNDS.maxX
+        camera.position.x + (fwdX * forwardInput + rightX * strafe) * walkSpeed * dt,
+        bounds.minX,
+        bounds.maxX
       );
       camera.position.z = THREE.MathUtils.clamp(
-        camera.position.z + dz * walkSpeed * dt,
-        BALCONY_BOUNDS.minZ,
-        BALCONY_BOUNDS.maxZ
+        camera.position.z + (fwdZ * forwardInput + rightZ * strafe) * walkSpeed * dt,
+        bounds.minZ,
+        bounds.maxZ
       );
     }
 
@@ -649,9 +715,10 @@ renderer.setAnimationLoop(() => {
     const targetY = crouchedNow ? 0.88 : 1.62;
     camera.position.y = THREE.MathUtils.lerp(camera.position.y, targetY, 0.2);
     camera.rotation.order = 'YXZ';
-    camera.rotation.y = THREE.MathUtils.lerp(camera.rotation.y, desktopYaw, 0.18);
+    camera.rotation.y = THREE.MathUtils.lerp(camera.rotation.y, desktopYaw, 0.16);
     camera.rotation.x = THREE.MathUtils.lerp(camera.rotation.x, desktopPitch, 0.18);
     headWorldPos.copy(camera.position);
+    street.update(dt, headWorldPos);
     game.update(dt, headWorldPos, false, crouchedNow);
   }
 
