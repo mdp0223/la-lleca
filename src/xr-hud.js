@@ -78,11 +78,63 @@ export class XRHud {
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
     const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false });
-    return new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+    mesh.userData._canvas = c;
+    mesh.userData._ctx = ctx;
+    mesh.userData._tex = tex;
+    mesh.userData._bg = bgColor;
+    return mesh;
+  }
+
+  setActionLabel(actionId, label, bgColor = null) {
+    const btn = this.buttons.find((b) => b.userData.hudAction === actionId);
+    if (!btn) return;
+    const { _canvas: c, _ctx: ctx, _tex: tex } = btn.userData;
+    const bg = bgColor || btn.userData._bg;
+    ctx.clearRect(0, 0, c.width, c.height);
+    ctx.fillStyle = bg;
+    ctx.beginPath();
+    ctx.roundRect(4, 4, 248, 88, 20);
+    ctx.fill();
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 34px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, 128, 50, 232);
+    tex.needsUpdate = true;
   }
 
   setVisible(v) {
     this.group.visible = v;
+  }
+
+  // Gently follow player as they walk along the real (MR) or virtual (VR) balcony
+  followPlayer(headPos, headQuat, dt, isMR) {
+    if (!this.group.visible) return;
+    const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(headQuat);
+    forward.y = 0;
+    if (forward.lengthSq() < 0.01) forward.set(0, 0, -1);
+    forward.normalize();
+
+    // Keep HUD comfortably ahead and slightly elevated above balcony railing
+    const target = isMR
+      ? new THREE.Vector3(
+          headPos.x + forward.x * 1.65,
+          Math.max(1.55, headPos.y + 0.36),
+          headPos.z + forward.z * 1.65
+        )
+      : new THREE.Vector3(headPos.x, Math.max(1.88, headPos.y + 0.34), headPos.z - 1.65);
+
+    // Only slide smoothly when player walks far enough so UI doesn't jitter while aiming
+    const horizDist = Math.hypot(this.group.position.x - target.x, this.group.position.z - target.z);
+    if (horizDist > (isMR ? 0.55 : 0.15) || Math.abs(this.group.position.y - target.y) > 0.35) {
+      const alpha = Math.min(1, dt * 3.5);
+      this.group.position.lerp(target, alpha);
+    }
+    this.group.lookAt(headPos.x, this.group.position.y - 0.18, headPos.z);
   }
 
   getInteractiveMeshes() {

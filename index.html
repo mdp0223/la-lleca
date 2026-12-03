@@ -4,22 +4,29 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0f172a">
-  <title>La Lleca — WebXR Quest 3</title>
+  <title>La Lleca — WebXR + Cámara IA</title>
 </head>
 <body>
   <canvas id="app-canvas"></canvas>
+
+  <!-- Fullscreen 2D Camera AI Overlay -->
+  <div id="camera-2d-root" class="camera-2d-root hidden"></div>
+  <input id="video-file-input" type="file" accept="video/*" hidden>
 
   <!-- Start Menu Overlay -->
   <div id="menu-overlay" class="overlay">
     <div class="panel">
       <div class="header">
-        <span class="tag">WebXR · Meta Quest 3</span>
+        <div class="top-bar-row">
+          <span class="tag">WebXR · Meta Quest 3 · Cámara IA</span>
+          <a class="back-hub" href="/">← Volver al índice</a>
+        </div>
         <h1>🚦 La Lleca</h1>
-        <p class="lead">Mirás la calle desde la ventana o el balcón. Calibrá tu cuadra en Realidad Mixta y jugá con los autos que pasan.</p>
+        <p class="lead">Mirás la calle desde la ventana o el balcón. Jugá con <strong>autos reales usando Cámara IA</strong> (en vista 2D o inmersiva MR) o con autos 3D.</p>
       </div>
 
       <div class="modes-grid">
-        <button class="mode-card" data-mode="red-only">
+        <button class="mode-card" data-mode="red-only" type="button">
           <span class="m-ico">🎯</span>
           <span class="m-txt">
             <strong>Solo Autos Rojos</strong>
@@ -27,15 +34,15 @@
           </span>
         </button>
 
-        <button class="mode-card" data-mode="police-stealth">
+        <button class="mode-card" data-mode="police-stealth" type="button">
           <span class="m-ico">🚔</span>
           <span class="m-txt">
             <strong>Esconderse de la Policía</strong>
-            <small>Agachate de verdad cuando pasa el patrullero con foco.</small>
+            <small>Agachate de verdad cuando pasa el patrullero.</small>
           </span>
         </button>
 
-        <button class="mode-card" data-mode="chaos">
+        <button class="mode-card" data-mode="chaos" type="button">
           <span class="m-ico">💥</span>
           <span class="m-txt">
             <strong>Caos / Combos</strong>
@@ -43,7 +50,7 @@
           </span>
         </button>
 
-        <button class="mode-card active" data-mode="combined">
+        <button class="mode-card active" data-mode="combined" type="button">
           <span class="m-ico">🔥</span>
           <span class="m-txt">
             <strong>Rondas Combinadas</strong>
@@ -52,17 +59,37 @@
         </button>
       </div>
 
-      <div class="launch-actions">
-        <button id="btn-mr" class="btn primary">🪟 Entrar en Realidad Mixta (Tu Calle Real)</button>
-        <button id="btn-vr" class="btn secondary">🥽 Entrar en VR (Calle Virtual)</button>
-        <button id="btn-desktop" class="btn ghost">💻 Probar en PC (Mouse + C / Espacio para agacharse)</button>
-      </div>
+      <!-- Camera AI Section -->
+      <section class="launch-group ai-group" aria-label="Autos reales con Cámara IA">
+        <div class="group-head">
+          <strong>📷 Autos Reales con Cámara IA</strong>
+          <span id="ai-status" class="status-chip">Listo para activar</span>
+        </div>
+        <div class="launch-actions">
+          <button id="btn-ai-2d" class="btn ai-primary" type="button">📷 Cámara IA · Vista 2D (Quest / PC / Celu)</button>
+          <button id="btn-ai-xr" class="btn ai-secondary" type="button">🪟 Cámara IA · Vista Inmersiva MR (Quest 3)</button>
+          <button id="btn-ai-video" class="btn ghost" type="button">🎬 Probar Cámara IA con un video local (PC)</button>
+        </div>
+        <p id="ai-note" class="group-note">Usa visión por computadora local en el navegador (EfficientDet + detector de color rojo). En Quest 3 aceptá el permiso de "cámaras del visor".</p>
+      </section>
+
+      <!-- Virtual 3D Section -->
+      <section class="launch-group" aria-label="Autos virtuales 3D">
+        <div class="group-head">
+          <strong>🚗 Autos Virtuales 3D</strong>
+        </div>
+        <div class="launch-actions">
+          <button id="btn-mr" class="btn primary" type="button">🪟 Realidad Mixta 3D (Caminá por tu balcón real)</button>
+          <button id="btn-vr" class="btn secondary" type="button">🥽 VR (Balcón Virtual · Stick izq para caminar)</button>
+          <button id="btn-desktop" class="btn ghost" type="button">💻📱 Jugar en PC o Celular (3D · WASD / Táctil)</button>
+        </div>
+      </section>
 
       <p id="xr-note" class="xr-note">Detectando visor WebXR...</p>
     </div>
   </div>
 
-  <!-- Desktop HUD -->
+  <!-- Desktop / Mobile 3D HUD -->
   <div id="desktop-hud" class="desktop-hud hidden">
     <div class="hud-top">
       <div class="hud-left">
@@ -73,22 +100,32 @@
       <div class="hud-right">
         <span id="d-round" class="pill">Ronda 1</span>
         <span id="d-lives" class="lives">♥♥♥</span>
-        <button id="d-restart" class="mini-btn">🔄</button>
-        <button id="d-menu" class="mini-btn">Menú</button>
+        <button id="d-restart" class="mini-btn" type="button">🔄</button>
+        <button id="d-menu" class="mini-btn" type="button">Menú</button>
       </div>
     </div>
 
     <div class="hud-mid">
-      <span id="d-crouch" class="pill">Parado (C / Espacio para agacharte)</span>
+      <span id="d-crouch" class="pill">Parado · WASD/Flechas: balcón · C/Espacio: agacharte</span>
       <div class="danger-bar"><div id="d-danger-fill"></div></div>
       <div id="d-banner" class="banner"></div>
     </div>
 
+    <div class="hud-mobile-pad">
+      <div class="dpad" aria-label="Moverse por el balcón">
+        <button class="dpad-btn dpad-up" data-move="fwd" type="button" aria-label="Acercarse a la baranda">▲</button>
+        <button class="dpad-btn dpad-left" data-move="left" type="button" aria-label="Caminar a la izquierda">◀</button>
+        <button class="dpad-btn dpad-right" data-move="right" type="button" aria-label="Caminar a la derecha">▶</button>
+        <button class="dpad-btn dpad-down" data-move="back" type="button" aria-label="Alejarse de la baranda">▼</button>
+      </div>
+      <button id="d-crouch-btn" class="cam2d-action-btn" type="button">🛡️ Agacharse</button>
+    </div>
+
     <div class="hud-bottom">
-      <button class="d-mode-btn" data-mode="red-only">1 · 🎯 Rojos</button>
-      <button class="d-mode-btn" data-mode="police-stealth">2 · 🚔 Policía</button>
-      <button class="d-mode-btn" data-mode="chaos">3 · 💥 Caos</button>
-      <button class="d-mode-btn" data-mode="combined">4 · 🔥 Rondas</button>
+      <button class="d-mode-btn" data-mode="red-only" type="button">1 · 🎯 Rojos</button>
+      <button class="d-mode-btn" data-mode="police-stealth" type="button">2 · 🚔 Policía</button>
+      <button class="d-mode-btn" data-mode="chaos" type="button">3 · 💥 Caos</button>
+      <button class="d-mode-btn" data-mode="combined" type="button">4 · 🔥 Rondas</button>
     </div>
   </div>
 

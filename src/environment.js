@@ -165,23 +165,73 @@ export class StreetSystem {
   }
 
   _buildVREnvironment() {
-    // Player balcony (fixed at origin y=0)
+    // Player balcony (walkable wide terrace: x in [-3.2, 3.2], z in [-0.82, 0.95])
     const balcony = new THREE.Group();
     const floorMat = new THREE.MeshStandardMaterial({ color: 0x3a3d46, roughness: 0.9 });
-    const floor = new THREE.Mesh(new THREE.BoxGeometry(5.5, 0.2, 2.4), floorMat);
-    floor.position.set(0, -0.1, 0);
+    const floor = new THREE.Mesh(new THREE.BoxGeometry(7.6, 0.2, 2.8), floorMat);
+    floor.position.set(0, -0.1, 0.1);
     balcony.add(floor);
 
-    // Waist-high railing / low wall (visually shows where to crouch behind!)
+    // Subtle balcony tile dividers so walking feels super grounded
+    const tileLineMat = new THREE.MeshBasicMaterial({ color: 0x262932 });
+    for (let x = -3.0; x <= 3.0; x += 1.0) {
+      const strip = new THREE.Mesh(new THREE.PlaneGeometry(0.03, 2.7).rotateX(-Math.PI / 2), tileLineMat);
+      strip.position.set(x, 0.005, 0.1);
+      balcony.add(strip);
+    }
+
+    // Waist-high front low wall + railing (visually shows where to crouch behind!)
     const wallMat = new THREE.MeshStandardMaterial({ color: 0x4b4f5c, roughness: 0.8 });
-    const lowWall = new THREE.Mesh(new THREE.BoxGeometry(5.5, 1.02, 0.16), wallMat);
-    lowWall.position.set(0, 0.51, -1.15);
+    const lowWall = new THREE.Mesh(new THREE.BoxGeometry(7.6, 1.02, 0.16), wallMat);
+    lowWall.position.set(0, 0.51, -1.22);
     balcony.add(lowWall);
 
     const railMat = new THREE.MeshStandardMaterial({ color: 0x1e222b, metalness: 0.6, roughness: 0.35 });
-    const topRail = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.07, 0.22), railMat);
-    topRail.position.set(0, 1.06, -1.15);
+    const topRail = new THREE.Mesh(new THREE.BoxGeometry(7.7, 0.07, 0.22), railMat);
+    topRail.position.set(0, 1.06, -1.22);
     balcony.add(topRail);
+
+    // Side walls & side railings
+    for (const s of [-1, 1]) {
+      const sideWall = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.05, 2.8), wallMat);
+      sideWall.position.set(s * 3.75, 0.52, 0.1);
+      balcony.add(sideWall);
+
+      const sideRail = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.06, 2.85), railMat);
+      sideRail.position.set(s * 3.75, 1.06, 0.1);
+      balcony.add(sideRail);
+
+      // Corner planter pots for spatial reference while walking left/right
+      const pot = new THREE.Mesh(
+        new THREE.BoxGeometry(0.42, 0.45, 0.42),
+        new THREE.MeshStandardMaterial({ color: 0x8a4b38, roughness: 0.85 })
+      );
+      pot.position.set(s * 3.35, 0.225, -0.85);
+      balcony.add(pot);
+
+      const bush = new THREE.Mesh(
+        new THREE.SphereGeometry(0.28, 10, 8),
+        new THREE.MeshStandardMaterial({ color: 0x2f7d4a, roughness: 0.85 })
+      );
+      bush.position.set(s * 3.35, 0.58, -0.85);
+      balcony.add(bush);
+    }
+
+    // Back apartment wall & glass balcony door behind the player
+    const backWall = new THREE.Mesh(
+      new THREE.BoxGeometry(7.6, 3.0, 0.18),
+      new THREE.MeshStandardMaterial({ color: 0x333845, roughness: 0.9 })
+    );
+    backWall.position.set(0, 1.5, 1.55);
+    balcony.add(backWall);
+
+    const doorGlass = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.8, 2.2),
+      new THREE.MeshStandardMaterial({ color: 0x1e2a3a, roughness: 0.2, metalness: 0.5 })
+    );
+    doorGlass.position.set(0, 1.15, 1.45);
+    doorGlass.rotation.y = Math.PI;
+    balcony.add(doorGlass);
 
     this.vrGroup.add(balcony);
 
