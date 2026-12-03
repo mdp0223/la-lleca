@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f172a">
+  <title>La Lleca — WebXR Quest 3</title>
+</head>
+<body>
+  <canvas id="app-canvas"></canvas>
+
+  <!-- Start Menu Overlay -->
+  <div id="menu-overlay" class="overlay">
+    <div class="panel">
+      <div class="header">
+        <span class="tag">WebXR · Meta Quest 3</span>
+        <h1>🚦 La Lleca</h1>
+        <p class="lead">Mirás la calle desde la ventana o el balcón. Calibrá tu cuadra en Realidad Mixta y jugá con los autos que pasan.</p>
+      </div>
+
+      <div class="modes-grid">
+        <button class="mode-card" data-mode="red-only">
+          <span class="m-ico">🎯</span>
+          <span class="m-txt">
+            <strong>Solo Autos Rojos</strong>
+            <small>Dispará a rojos y dorados. No toques los demás.</small>
+          </span>
+        </button>
+
+        <button class="mode-card" data-mode="police-stealth">
+          <span class="m-ico">🚔</span>
+          <span class="m-txt">
+            <strong>Esconderse de la Policía</strong>
+            <small>Agachate de verdad cuando pasa el patrullero con foco.</small>
+          </span>
+        </button>
+
+        <button class="mode-card" data-mode="chaos">
+          <span class="m-ico">💥</span>
+          <span class="m-txt">
+            <strong>Caos / Combos</strong>
+            <small>Reventá todo lo que pase y multiplicá tu combo.</small>
+          </span>
+        </button>
+
+        <button class="mode-card active" data-mode="combined">
+          <span class="m-ico">🔥</span>
+          <span class="m-txt">
+            <strong>Rondas Combinadas</strong>
+            <small>Cazá autos rojos mientras te escondés de la policía.</small>
+          </span>
+        </button>
+      </div>
+
+      <div class="launch-actions">
+        <button id="btn-mr" class="btn primary">🪟 Entrar en Realidad Mixta (Tu Calle Real)</button>
+        <button id="btn-vr" class="btn secondary">🥽 Entrar en VR (Calle Virtual)</button>
+        <button id="btn-desktop" class="btn ghost">💻 Probar en PC (Mouse + C / Espacio para agacharse)</button>
+      </div>
+
+      <p id="xr-note" class="xr-note">Detectando visor WebXR...</p>
+    </div>
+  </div>
+
+  <!-- Desktop HUD -->
+  <div id="desktop-hud" class="desktop-hud hidden">
+    <div class="hud-top">
+      <div class="hud-left">
+        <span id="d-mode" class="pill accent">Rondas Combinadas</span>
+        <span id="d-score" class="score">0 pts</span>
+        <span id="d-combo" class="combo"></span>
+      </div>
+      <div class="hud-right">
+        <span id="d-round" class="pill">Ronda 1</span>
+        <span id="d-lives" class="lives">♥♥♥</span>
+        <button id="d-restart" class="mini-btn">🔄</button>
+        <button id="d-menu" class="mini-btn">Menú</button>
+      </div>
+    </div>
+
+    <div class="hud-mid">
+      <span id="d-crouch" class="pill">Parado (C / Espacio para agacharte)</span>
+      <div class="danger-bar"><div id="d-danger-fill"></div></div>
+      <div id="d-banner" class="banner"></div>
+    </div>
+
+    <div class="hud-bottom">
+      <button class="d-mode-btn" data-mode="red-only">1 · 🎯 Rojos</button>
+      <button class="d-mode-btn" data-mode="police-stealth">2 · 🚔 Policía</button>
+      <button class="d-mode-btn" data-mode="chaos">3 · 💥 Caos</button>
+      <button class="d-mode-btn" data-mode="combined">4 · 🔥 Rondas</button>
+    </div>
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
