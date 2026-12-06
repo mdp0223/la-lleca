@@ -57,7 +57,45 @@
             <small>Cazá autos rojos mientras te escondés de la policía.</small>
           </span>
         </button>
+
+        <button class="mode-card" data-mode="tomatoes" type="button">
+          <span class="m-ico">🍅</span>
+          <span class="m-txt">
+            <strong>Arrojar Tomates</strong>
+            <small>Agarrá y lanzá con el gesto real de los mandos: velocidad, arco y fuerza.</small>
+          </span>
+        </button>
+
+        <button class="mode-card" data-mode="baseball" type="button">
+          <span class="m-ico">⚾</span>
+          <span class="m-txt">
+            <strong>Bate Callejero</strong>
+            <small>Toque rápido para elevar el tomate y batealo hacia los autos según la fuerza del golpe.</small>
+          </span>
+        </button>
       </div>
+
+      <!-- Light Analysis & Recommendations -->
+      <section id="light-advisor" class="light-card tone-info" aria-label="Análisis de luminosidad">
+        <div class="light-head">
+          <div class="light-title-wrap">
+            <span id="light-badge" class="light-badge">💡 Luz moderada</span>
+            <span id="light-source" class="light-source">Estimación horaria</span>
+          </div>
+          <button id="btn-measure-light" class="light-measure-btn" type="button">☀️ Medir luz</button>
+        </div>
+        <div class="light-meter-row">
+          <meter id="light-meter" class="light-meter" min="0" max="100" low="28" high="85" optimum="62" value="50"></meter>
+          <span id="light-score" class="light-score">50%</span>
+        </div>
+        <div id="light-status" class="light-body" role="status" aria-live="polite">
+          <p id="light-headline" class="light-headline"></p>
+          <ul id="light-tips" class="light-tips"></ul>
+        </div>
+        <div class="light-actions">
+          <button id="btn-light-cta" class="light-cta" type="button" hidden></button>
+        </div>
+      </section>
 
       <!-- Camera AI Section -->
       <section class="launch-group ai-group" aria-label="Autos reales con Cámara IA">
@@ -96,8 +134,8 @@
           </button>
         </div>
         <div class="launch-actions">
-          <button id="btn-mr" class="btn primary" type="button">🪟 Realidad Mixta 3D (Caminá por tu balcón real)</button>
-          <button id="btn-vr" class="btn secondary" type="button">🥽 VR (Mapa Virtual · Stick izq para caminar)</button>
+          <button id="btn-vr" class="btn primary" type="button">🥽 VR Inmersivo (Balcón Urbano / Puente Illia 360°)</button>
+          <button id="btn-mr" class="btn secondary" type="button">🪟 Realidad Mixta 3D (Autos 3D sobre tu balcón real)</button>
           <button id="btn-desktop" class="btn ghost" type="button">💻📱 Jugar en PC o Celular (3D · WASD / Táctil)</button>
         </div>
       </section>
@@ -136,7 +174,10 @@
         <button class="dpad-btn dpad-right" data-move="right" type="button" aria-label="Caminar a la derecha">▶</button>
         <button class="dpad-btn dpad-down" data-move="back" type="button" aria-label="Alejarse de la baranda">▼</button>
       </div>
-      <button id="d-crouch-btn" class="cam2d-action-btn" type="button">🛡️ Agacharse</button>
+      <div class="hud-mobile-actions">
+        <button id="d-toss-btn" class="cam2d-action-btn toss-btn hidden" type="button">🍅 Elevar</button>
+        <button id="d-crouch-btn" class="cam2d-action-btn" type="button">🛡️ Agacharse</button>
+      </div>
     </div>
 
     <div class="hud-bottom">
@@ -144,6 +185,8 @@
       <button class="d-mode-btn" data-mode="police-stealth" type="button">2 · 🚔 Policía</button>
       <button class="d-mode-btn" data-mode="chaos" type="button">3 · 💥 Caos</button>
       <button class="d-mode-btn" data-mode="combined" type="button">4 · 🔥 Rondas</button>
+      <button class="d-mode-btn" data-mode="tomatoes" type="button">5 · 🍅 Tomates</button>
+      <button class="d-mode-btn" data-mode="baseball" type="button">6 · ⚾ Bate</button>
     </div>
   </div>
 

@@ -1,8 +1,11 @@
 import * as THREE from 'three';
 import { EffectsManager } from './vehicles.js';
+import { TomatoSystem } from './tomatoes.js';
+import { computeBatExitVelocity } from './baseball.js';
 import { MODES } from './game.js';
 import { sound } from './audio.js';
 import { CarTracker, createCameraWatchdog } from './vision.js';
+import { createLightMonitor, getLaLlecaAdvice } from './light-advisor.js';
 
 const DEG = Math.PI / 180;
 const CAL_KEY = 'la-lleca-camxr-cal-v1';
@@ -65,11 +68,16 @@ function createLabelSprite(text, color) {
 }
 
 export class CameraXRGame {
-  constructor(scene, hud, { onFallback2D }) {
+  constructor(scene, hud, { onFallback2D, onLightUpdate = null }) {
     this.scene = scene;
     this.hud = hud;
     this.onFallback2D = onFallback2D;
+    this.onLightUpdate = onLightUpdate;
     this.effects = new EffectsManager(scene);
+    this.tomatoes = new TomatoSystem(scene);
+    this.lightMonitor = createLightMonitor({ intervalMs: 1200, confirmCount: 2 });
+    this.lightTip = '';
+    this.lastThrow = null;
 
     this.root = new THREE.Group();
     this.root.visible = false;
@@ -129,6 +137,8 @@ export class CameraXRGame {
     this.root.visible = true;
     this.startedAt = performance.now();
     this.freezeWarned = false;
+    this.lightMonitor.reset();
+    this.lightTip = '';
     this.resetMatch(mode);
   }
 
@@ -137,12 +147,91 @@ export class CameraXRGame {
     this.root.visible = false;
     this._clearMarkers();
     this.tracker.clear();
+    this.tomatoes.clear();
+  }
+
+  isTomatoMode() {
+    return this.mode === 'tomatoes';
+  }
+
+  isBaseballMode() {
+    return this.mode === 'baseball';
+  }
+
+  throwTomato(origin, velocity, angularVelocity, meta = {}) {
+    if (!this.active || this.gameOver || (!this.isTomatoMode() && !this.isBaseballMode())) {
+      return { thrown: false };
+    }
+    const isSelfToss =
+      Boolean(meta.isSelfToss) ||
+      (this.isBaseballMode() && velocity.y > 1.2 && Math.hypot(velocity.x, velocity.z) < 4.8);
+    const item = this.tomatoes.spawnTomato(origin, velocity, angularVelocity, { ...meta, isSelfToss });
+    sound.playTomatoWhoosh(isSelfToss ? 0.25 : item.force01);
+    if (!isSelfToss) {
+      this.lastThrow = {
+        speedKmh: Math.round(item.launchSpeed * 3.6),
+        forcePct: Math.round(item.force01 * 100),
+        kind: 'tomato',
+        wasQuickTap: Boolean(meta.wasQuickTap)
+      };
+    }
+    return { thrown: true, speed: item.launchSpeed, force01: item.force01 };
+  }
+
+  popTomatoForBat(headPos, headQuat, handOffsetSide = 0, handWorldPos = null) {
+    if (!this.active || this.gameOver || !this.isBaseballMode()) return false;
+    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(headQuat);
+    fwd.y = 0;
+    if (fwd.lengthSq() < 0.01) fwd.set(0, 0, -1);
+    fwd.normalize();
+    const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
+
+    const strikeZone = headPos
+      .clone()
+      .addScaledVector(fwd, 0.56)
+      .addScaledVector(right, handOffsetSide * 0.14);
+    strikeZone.y = Math.max(0.76, headPos.y - 0.34);
+
+    let origin = strikeZone.clone();
+    if (handWorldPos && handWorldPos.y > headPos.y - 0.85 && handWorldPos.distanceTo(headPos) < 1.1) {
+      origin.copy(handWorldPos);
+    }
+
+    const horiz = new THREE.Vector3(strikeZone.x - origin.x, 0, strikeZone.z - origin.z);
+    if (horiz.length() > 0.42) horiz.setLength(0.42);
+    const vel = new THREE.Vector3(horiz.x * 1.1 + fwd.x * 0.12, 3.85, horiz.z * 1.1 + fwd.z * 0.12);
+    this.tomatoes.spawnTomato(origin, vel, new THREE.Vector3(3.2, 1.4, -2.2), { isSelfToss: true, force01: 0.22 });
+    sound.playTomatoGrab();
+    return true;
+  }
+
+  processBatSwing(batTracker, fallbackForwardDir, minSpeed = 1.45) {
+    if (!this.active || this.gameOver || !this.isBaseballMode()) return null;
+
+    for (const t of this.tomatoes.flying) {
+      if (t.batCooldown > 0) continue;
+      const hit = batTracker.testSweptHit(t.pos, 0.09, 0.15);
+      if (!hit || hit.batSpeed < minSpeed) continue;
+      const exit = computeBatExitVelocity(hit, fallbackForwardDir, 10.5, 34.5);
+      this.tomatoes.applyBatHit(t, exit.velocity, exit.hitForce01, exit.sweetSpot);
+      sound.playBatCrack(exit.hitForce01, exit.sweetSpot);
+      this.effects.spawnPopup(t.pos.clone(), exit.sweetSpot ? '💥 ¡PLENO!' : '⚾ ¡BATEADO!', '#fde047');
+      this.lastThrow = {
+        speedKmh: Math.round(exit.exitSpeed * 3.6),
+        forcePct: Math.round(exit.hitForce01 * 100),
+        kind: 'bat-tomato',
+        sweetSpot: exit.sweetSpot
+      };
+      return { hit: true, kind: 'tomato', force01: exit.hitForce01, sweetSpot: exit.sweetSpot };
+    }
+    return null;
   }
 
   resetMatch(modeId = this.mode) {
     if (MODES[modeId]) this.mode = modeId;
     this._clearMarkers();
     this.tracker.clear();
+    this.tomatoes.clear();
     this.score = 0;
     this.combo = 0;
     this.lives = 3;
@@ -150,10 +239,18 @@ export class CameraXRGame {
     this.targetsInRound = 0;
     this.gameOver = false;
     this.policeDanger = 0;
+    this.lastThrow = null;
     this.virtualPatrolTimer = 13 + Math.random() * 6;
     this.virtualPatrolActive = 0;
     this.virtualPatrolResolved = false;
-    this.setBanner('Cámara IA en MR · Mirá la calle · Stick izq: alinear miras', 5);
+    this.setBanner(
+      this.mode === 'baseball'
+        ? '⚾ Cámara IA en MR · Toque rápido eleva tomate para batear hacia los autos'
+        : this.mode === 'tomatoes'
+          ? '🍅 Cámara IA en MR · Agarrá con agarre/gatillo y arrojá tomates a los autos reales'
+          : 'Cámara IA en MR · Mirá la calle · Stick izq: alinear miras',
+      5
+    );
   }
 
   setBanner(text, seconds = 3) {
@@ -275,7 +372,7 @@ export class CameraXRGame {
       }
     }
 
-    if (this.gameOver) return { hit: false };
+    if (this.gameOver || this.mode === 'tomatoes' || this.mode === 'baseball') return { hit: false };
 
     sound.playShot();
 
@@ -299,21 +396,16 @@ export class CameraXRGame {
     const worldPos = marker.group.position.clone();
     const kind = this.tracker.classify(tr);
 
-    this.tracker.addCooldown(tr.cx, tr.cy, Math.max(7 * DEG, tr.w), 2600);
-    this.tracker.remove(tr);
-    this._removeMarker(trackId);
-
     if (kind === 'police') {
-      if (this.mode === 'chaos') {
-        this._award(worldPos, 250, '#60a5fa', 0x3b82f6, true);
-        return { hit: true, good: true };
-      }
       this._triggerSpotted('🚔 ¡Le disparaste a un patrullero!');
       return { hit: true, penalty: true };
     }
 
-    if (this.mode === 'red-only' || this.mode === 'combined') {
+    if (this.mode === 'red-only' || this.mode === 'combined' || this.mode === 'police-stealth') {
       if (kind === 'red' || kind === 'gold') {
+        this.tracker.addCooldown(tr.cx, tr.cy, Math.max(7 * DEG, tr.w), 2600);
+        this.tracker.remove(tr);
+        this._removeMarker(trackId);
         this.combo += 1;
         const mult = Math.min(5, 1 + Math.floor((this.combo - 1) / 2));
         const pts = (kind === 'gold' ? 220 : 120) * mult;
@@ -321,16 +413,24 @@ export class CameraXRGame {
         this._advanceRound();
         return { hit: true, good: true };
       }
+      // Civilian car: keep marker active, apply penalty/horn
       this.combo = 0;
-      this.lives = Math.max(0, this.lives - 1);
+      sound.playCarHorn();
       sound.playWrong();
-      this.effects.spawnExplosion(worldPos, 0x94a3b8, 12);
-      this.effects.spawnPopup(worldPos, '¡INOCENTE!', '#fb7185');
-      this.setBanner('¡Solo autos ROJOS! Perdiste una vida', 2.4);
-      if (this.lives <= 0) this._endGame();
+      this.effects.spawnPopup(worldPos, '❌ ¡CIVIL!', '#fb7185');
+      if (this.mode === 'red-only' || this.mode === 'combined') {
+        this.lives = Math.max(0, this.lives - 1);
+        this.setBanner('¡Solo autos ROJOS! Perdiste una vida', 2.4);
+        if (this.lives <= 0) this._endGame();
+      } else {
+        this.setBanner('¡Civil! Solo dispará a autos rojos', 1.8);
+      }
       return { hit: true, penalty: true };
     }
 
+    this.tracker.addCooldown(tr.cx, tr.cy, Math.max(7 * DEG, tr.w), 2600);
+    this.tracker.remove(tr);
+    this._removeMarker(trackId);
     this.combo += 1;
     const mult = Math.min(5, 1 + Math.floor((this.combo - 1) / 3));
     const pts = (kind === 'red' ? 140 : 100) * mult;
@@ -415,6 +515,17 @@ export class CameraXRGame {
 
     // Run AI detection on live video stream
     if (this.vision && this.videoEl && this.videoEl.readyState >= 2 && !(this.watchdog && this.watchdog.isFrozen(now))) {
+      const track = this.videoEl.srcObject?.getVideoTracks?.()[0] || null;
+      const lightRes = this.lightMonitor.sampleVideo(this.videoEl, track, now);
+      if (lightRes.changed && lightRes.state) {
+        this.onLightUpdate?.(lightRes.state);
+        const advice = getLaLlecaAdvice(lightRes.state, { vrSupported: true, arSupported: true, mode: this.mode });
+        this.lightTip = advice.xrShortTip || '';
+        if (this.lightTip && !this.freezeWarned) {
+          this.setBanner(this.lightTip, 6);
+        }
+      }
+
       const pending = this.vision.analyze(this.videoEl);
       if (pending) {
         const snapPos = this._headPos.clone();
@@ -454,6 +565,60 @@ export class CameraXRGame {
     // Keep markers facing head
     for (const m of this.markers.values()) {
       m.group.lookAt(this._headPos);
+    }
+
+    // Step 3D flying tomatoes in Camera IA MR against tracked real cars!
+    const needProjectiles =
+      this.mode === 'tomatoes' ||
+      this.mode === 'baseball' ||
+      this.tomatoes.flying.length > 0 ||
+      this.tomatoes.droplets.length > 0;
+
+    if (needProjectiles) {
+      const sphereTargets = [];
+      for (const tr of this.tracker.tracks) {
+        const m = this.markers.get(tr.id);
+        if (!m) continue;
+        sphereTargets.push({
+          trackId: tr.id,
+          tr,
+          center: m.group.position,
+          radius: Math.max(0.95, m.hitMesh.scale.x * 1.15)
+        });
+      }
+      this.tomatoes.update(dt, {
+        sphereTargets,
+        groundY: this._headPos.y - 5.2,
+        onSphereHit: ({ target, worldPos, intensity01, force01, travelDist, batted, sweetSpot }) => {
+          const { tr, trackId } = target;
+          const kind = this.tracker.classify(tr);
+          sound.playTomatoSplat(intensity01, true);
+          this.tracker.addCooldown(tr.cx, tr.cy, Math.max(7 * DEG, tr.w), 2400);
+          this.tracker.remove(tr);
+          this._removeMarker(trackId);
+
+          if (kind === 'police') {
+            this._triggerSpotted('🚔 ¡Le tiraste un tomate a un patrullero!');
+            return;
+          }
+          sound.playCarHorn();
+          this.combo += 1;
+          const mult = Math.min(5, 1 + Math.floor((this.combo - 1) / 2));
+          const bonus = batted ? (sweetSpot ? 200 : 120) : travelDist >= 15 ? 50 : force01 >= 0.72 ? 40 : 0;
+          const pts = (kind === 'gold' ? 220 : 120) * mult + bonus;
+          this.score += pts;
+          this.effects.spawnPopup(
+            worldPos,
+            batted ? `⚾🍅 +${pts}!` : bonus ? `🍅 +${pts}!` : `🍅 +${pts}`,
+            batted ? '#fde047' : '#ff6b6b'
+          );
+          this._advanceRound();
+        },
+        onGroundHit: ({ intensity01 }) => {
+          sound.playTomatoSplat(intensity01 * 0.7, false);
+          this.combo = 0;
+        }
+      });
     }
 
     // Police stealth sweep logic
@@ -499,9 +664,11 @@ export class CameraXRGame {
     const total = this.tracker.tracks.length;
     const defaultMsg = this.freezeWarned
       ? '⚠️ Cámara frenada en MR · Tocá "📷 Vista 2D" abajo'
-      : total > 0
-        ? `Cámara IA: ${total} ${total === 1 ? 'auto' : 'autos'} en vista · Stick izq: alinear`
-        : 'Cámara IA activa · Mirá la calle desde tu ventana o balcón';
+      : this.lightTip
+        ? this.lightTip
+        : total > 0
+          ? `Cámara IA: ${total} ${total === 1 ? 'auto' : 'autos'} en vista · Stick izq: alinear`
+          : 'Cámara IA activa · Mirá la calle desde tu ventana o balcón';
 
     this.hud.update({
       mode: this.mode,
@@ -513,7 +680,8 @@ export class CameraXRGame {
       crouched: this.crouched,
       policeDanger: this.policeDanger,
       banner: this.banner || defaultMsg,
-      gameOver: this.gameOver
+      gameOver: this.gameOver,
+      lastThrow: this.lastThrow
     });
   }
 }

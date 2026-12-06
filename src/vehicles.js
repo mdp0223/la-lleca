@@ -1,13 +1,97 @@
 import * as THREE from 'three';
+import { getSharedToonGradientMap, makeToonMat } from './stylized-art.js';
+
+const gradientMap = getSharedToonGradientMap();
 
 const wheelGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.28, 12);
 wheelGeo.rotateZ(Math.PI / 2);
+const hubGeo = new THREE.CylinderGeometry(0.18, 0.18, 0.3, 8);
+hubGeo.rotateZ(Math.PI / 2);
+const lampGeo = new THREE.BoxGeometry(0.32, 0.16, 0.08);
+const bumperGeo = new THREE.BoxGeometry(1.96, 0.18, 0.18);
+const grilleGeo = new THREE.BoxGeometry(1.12, 0.22, 0.06);
 
-const wheelMat = new THREE.MeshStandardMaterial({ color: 0x1a1c22, roughness: 0.85 });
-const hubMat = new THREE.MeshStandardMaterial({ color: 0xb8c0cc, roughness: 0.35, metalness: 0.6 });
-const glassMat = new THREE.MeshStandardMaterial({ color: 0x1d2c42, roughness: 0.15, metalness: 0.65 });
+const wheelMat = makeToonMat({ gradientMap, color: 0x1b1e24 });
+const bumperMat = makeToonMat({ gradientMap, color: 0x2a2f3a });
+const hubMat = new THREE.MeshStandardMaterial({ color: 0xc2cbd6, roughness: 0.3, metalness: 0.72 });
+const glassMat = new THREE.MeshStandardMaterial({ color: 0x1c2c42, roughness: 0.14, metalness: 0.72 });
 const headlightMat = new THREE.MeshBasicMaterial({ color: 0xfff4c2 });
 const taillightMat = new THREE.MeshBasicMaterial({ color: 0xff2b2b });
+const hitMat = new THREE.MeshBasicMaterial({ visible: false });
+
+const truckCargoMat = makeToonMat({ gradientMap, color: 0xdfe4ee });
+const taxiRoofMat = makeToonMat({ gradientMap, color: 0xffd21a });
+const policeWhiteMat = makeToonMat({ gradientMap, color: 0xf4f7fb });
+
+function makeTaxiSignMat() {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 96;
+  const g = c.getContext('2d');
+  g.fillStyle = '#f8d22e';
+  g.fillRect(0, 0, 256, 96);
+  g.strokeStyle = '#181a1f';
+  g.lineWidth = 8;
+  g.strokeRect(4, 4, 248, 88);
+  g.fillStyle = '#181a1f';
+  g.font = '900 54px system-ui, sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText('TAXI', 128, 50);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return new THREE.MeshBasicMaterial({ map: tex });
+}
+
+function makePoliceStripeMat() {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = '#f2f6fb';
+  g.fillRect(0, 0, 512, 128);
+  g.fillStyle = '#1d4ed8';
+  g.fillRect(0, 0, 512, 20);
+  g.fillRect(0, 108, 512, 20);
+  g.fillStyle = '#14244a';
+  g.font = '900 52px system-ui, sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText('POLICÍA', 256, 66);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return makeToonMat({ gradientMap, map: tex, color: 0xffffff });
+}
+
+const taxiSignMat = makeTaxiSignMat();
+const policeStripeMat = makePoliceStripeMat();
+
+const sharedGeos = {
+  sportBase: new THREE.BoxGeometry(1.95, 0.58, 4.3),
+  sportCabin: new THREE.BoxGeometry(1.62, 0.48, 1.9),
+  sportSpoiler: new THREE.BoxGeometry(1.88, 0.1, 0.35),
+  truckCab: new THREE.BoxGeometry(2.2, 1.8, 1.9),
+  truckWind: new THREE.BoxGeometry(2.0, 0.75, 0.12),
+  truckCargo: new THREE.BoxGeometry(2.3, 2.35, 4.4),
+  truckBumper: new THREE.BoxGeometry(2.28, 0.24, 0.22),
+  taxiBase: new THREE.BoxGeometry(1.88, 0.72, 4.2),
+  taxiCabin: new THREE.BoxGeometry(1.62, 0.62, 2.1),
+  taxiRoof: new THREE.BoxGeometry(1.66, 0.14, 1.9),
+  taxiSign: new THREE.BoxGeometry(0.56, 0.2, 0.24),
+  policeBase: new THREE.BoxGeometry(1.94, 0.74, 4.45),
+  policeStripe: new THREE.BoxGeometry(1.98, 0.26, 2.35),
+  policeCabin: new THREE.BoxGeometry(1.68, 0.64, 2.15),
+  policeRoof: new THREE.BoxGeometry(1.68, 0.1, 1.95),
+  policeLight: new THREE.BoxGeometry(0.46, 0.2, 0.26),
+  policeCone: new THREE.ConeGeometry(2.6, 18, 16, 1, true).translate(0, -9, 0).rotateX(-Math.PI / 2),
+  sedanBase: new THREE.BoxGeometry(1.88, 0.72, 4.2),
+  sedanCabin: new THREE.BoxGeometry(1.62, 0.62, 2.1),
+  sedanRoof: new THREE.BoxGeometry(1.62, 0.12, 1.9),
+  hitSport: new THREE.BoxGeometry(2.2 * 1.18, 1.45 * 1.25, 4.5 * 1.12),
+  hitTruck: new THREE.BoxGeometry(2.5 * 1.18, 2.8 * 1.25, 6.6 * 1.12),
+  hitPolice: new THREE.BoxGeometry(2.3 * 1.18, 1.9 * 1.25, 4.7 * 1.12),
+  hitSedan: new THREE.BoxGeometry(2.1 * 1.18, 1.55 * 1.25, 4.4 * 1.12)
+};
 
 function addWheels(group, xOffset, zFront, zRear) {
   const wheels = [];
@@ -20,7 +104,7 @@ function addWheels(group, xOffset, zFront, zRear) {
   for (const [x, y, z] of positions) {
     const w = new THREE.Mesh(wheelGeo, wheelMat);
     w.position.set(x, y, z);
-    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.3, 8).rotateZ(Math.PI / 2), hubMat);
+    const hub = new THREE.Mesh(hubGeo, hubMat);
     w.add(hub);
     group.add(w);
     wheels.push(w);
@@ -28,8 +112,7 @@ function addWheels(group, xOffset, zFront, zRear) {
   return wheels;
 }
 
-function addLights(group, halfWidth, y, zFront, zRear) {
-  const lampGeo = new THREE.BoxGeometry(0.32, 0.16, 0.08);
+function addLightsAndBumpers(group, halfWidth, y, zFront, zRear) {
   for (const s of [-1, 1]) {
     const hl = new THREE.Mesh(lampGeo, headlightMat);
     hl.position.set(s * (halfWidth - 0.28), y, zFront);
@@ -39,6 +122,14 @@ function addLights(group, halfWidth, y, zFront, zRear) {
     tl.position.set(s * (halfWidth - 0.28), y, zRear);
     group.add(tl);
   }
+
+  const bF = new THREE.Mesh(bumperGeo, bumperMat);
+  bF.position.set(0, 0.38, zFront - 0.02);
+  const bR = new THREE.Mesh(bumperGeo, bumperMat);
+  bR.position.set(0, 0.38, zRear + 0.02);
+  const gr = new THREE.Mesh(grilleGeo, bumperMat);
+  gr.position.set(0, y - 0.04, zFront + 0.01);
+  group.add(bF, bR, gr);
 }
 
 export const VEHICLE_CATALOG = {
@@ -126,109 +217,134 @@ export const VEHICLE_CATALOG = {
   }
 };
 
+const bodyMatCache = new Map();
+function getBodyMat(typeKey, spec) {
+  if (!bodyMatCache.has(typeKey)) {
+    const mat = spec.isBonus
+      ? new THREE.MeshStandardMaterial({
+          color: spec.color,
+          roughness: 0.2,
+          metalness: 0.78,
+          emissive: 0x3b2600
+        })
+      : makeToonMat({
+          gradientMap,
+          color: spec.color,
+          emissive: spec.isRed ? 0x2a0404 : 0x000000
+        });
+    bodyMatCache.set(typeKey, mat);
+  }
+  return bodyMatCache.get(typeKey);
+}
+
 export function createVehicleMesh(typeKey) {
   const spec = VEHICLE_CATALOG[typeKey] || VEHICLE_CATALOG.redSedan;
   const group = new THREE.Group();
-  const bodyMat = new THREE.MeshStandardMaterial({
-    color: spec.color,
-    roughness: spec.isBonus ? 0.22 : 0.4,
-    metalness: spec.isBonus ? 0.72 : 0.25,
-    emissive: spec.isRed ? new THREE.Color(spec.isBonus ? 0x3b2600 : 0x2a0404) : new THREE.Color(0x000000)
-  });
+  const bodyMat = getBodyMat(typeKey, spec);
 
   let hitBoxSize = [2.1, 1.55, 4.4];
+  let hitGeo = sharedGeos.hitSedan;
   let wheels = [];
   let policeExtras = null;
 
   if (spec.kind === 'sport') {
-    const base = new THREE.Mesh(new THREE.BoxGeometry(1.95, 0.58, 4.3), bodyMat);
+    const base = new THREE.Mesh(sharedGeos.sportBase, bodyMat);
     base.position.y = 0.62;
+    base.castShadow = true;
     group.add(base);
 
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.48, 1.9), glassMat);
+    const cabin = new THREE.Mesh(sharedGeos.sportCabin, glassMat);
     cabin.position.set(0, 1.12, -0.15);
+    cabin.castShadow = true;
     group.add(cabin);
 
-    const spoiler = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.1, 0.35), bodyMat);
+    const spoiler = new THREE.Mesh(sharedGeos.sportSpoiler, bodyMat);
     spoiler.position.set(0, 1.06, -1.95);
     group.add(spoiler);
 
     wheels = addWheels(group, 0.96, 1.32, -1.32);
-    addLights(group, 0.97, 0.65, 2.16, -2.16);
+    addLightsAndBumpers(group, 0.97, 0.65, 2.16, -2.16);
     hitBoxSize = [2.2, 1.45, 4.5];
+    hitGeo = sharedGeos.hitSport;
   } else if (spec.kind === 'truck') {
-    const cab = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.8, 1.9), bodyMat);
+    const cab = new THREE.Mesh(sharedGeos.truckCab, bodyMat);
     cab.position.set(0, 1.32, 1.95);
+    cab.castShadow = true;
     group.add(cab);
 
-    const wind = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.75, 0.12), glassMat);
+    const wind = new THREE.Mesh(sharedGeos.truckWind, glassMat);
     wind.position.set(0, 1.65, 2.91);
     group.add(wind);
 
-    const cargoMat = new THREE.MeshStandardMaterial({ color: 0xd8dee9, roughness: 0.7 });
-    const cargo = new THREE.Mesh(new THREE.BoxGeometry(2.3, 2.35, 4.4), cargoMat);
+    const cargo = new THREE.Mesh(sharedGeos.truckCargo, truckCargoMat);
     cargo.position.set(0, 1.65, -1.25);
+    cargo.castShadow = true;
     group.add(cargo);
 
+    const tBumper = new THREE.Mesh(sharedGeos.truckBumper, bumperMat);
+    tBumper.position.set(0, 0.44, 2.92);
+    group.add(tBumper);
+
     wheels = addWheels(group, 1.12, 2.0, -2.1);
-    addLights(group, 1.08, 0.85, 2.92, -3.46);
+    for (const s of [-1, 1]) {
+      const hl = new THREE.Mesh(lampGeo, headlightMat);
+      hl.position.set(s * 0.8, 0.85, 2.92);
+      const tl = new THREE.Mesh(lampGeo, taillightMat);
+      tl.position.set(s * 0.8, 0.85, -3.46);
+      group.add(hl, tl);
+    }
     hitBoxSize = [2.5, 2.8, 6.6];
+    hitGeo = sharedGeos.hitTruck;
   } else if (spec.kind === 'taxi') {
-    const base = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.72, 4.2), bodyMat);
+    const base = new THREE.Mesh(sharedGeos.taxiBase, bodyMat);
     base.position.y = 0.72;
+    base.castShadow = true;
     group.add(base);
 
-    const roofMat = new THREE.MeshStandardMaterial({ color: 0xffd000, roughness: 0.35 });
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.62, 2.1), glassMat);
+    const cabin = new THREE.Mesh(sharedGeos.taxiCabin, glassMat);
     cabin.position.set(0, 1.35, -0.1);
     group.add(cabin);
 
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(1.66, 0.14, 1.9), roofMat);
+    const roof = new THREE.Mesh(sharedGeos.taxiRoof, taxiRoofMat);
     roof.position.set(0, 1.68, -0.1);
+    roof.castShadow = true;
     group.add(roof);
 
-    const sign = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.18, 0.24), new THREE.MeshBasicMaterial({ color: 0xffe659 }));
-    sign.position.set(0, 1.82, 0.1);
+    const sign = new THREE.Mesh(sharedGeos.taxiSign, taxiSignMat);
+    sign.position.set(0, 1.84, 0.1);
     group.add(sign);
 
     wheels = addWheels(group, 0.94, 1.3, -1.3);
-    addLights(group, 0.94, 0.75, 2.11, -2.11);
+    addLightsAndBumpers(group, 0.94, 0.75, 2.11, -2.11);
   } else if (spec.kind === 'police') {
-    const base = new THREE.Mesh(new THREE.BoxGeometry(1.94, 0.74, 4.45), bodyMat);
+    const base = new THREE.Mesh(sharedGeos.policeBase, bodyMat);
     base.position.y = 0.72;
+    base.castShadow = true;
     group.add(base);
 
-    const stripe = new THREE.Mesh(
-      new THREE.BoxGeometry(1.98, 0.24, 2.3),
-      new THREE.MeshStandardMaterial({ color: 0xf4f7fb, roughness: 0.4 })
-    );
+    const stripe = new THREE.Mesh(sharedGeos.policeStripe, policeStripeMat);
     stripe.position.set(0, 0.76, 0);
     group.add(stripe);
 
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.68, 0.64, 2.15), glassMat);
+    const cabin = new THREE.Mesh(sharedGeos.policeCabin, glassMat);
     cabin.position.set(0, 1.36, -0.05);
     group.add(cabin);
 
-    const roof = new THREE.Mesh(
-      new THREE.BoxGeometry(1.68, 0.1, 1.95),
-      new THREE.MeshStandardMaterial({ color: 0xf4f7fb, roughness: 0.4 })
-    );
+    const roof = new THREE.Mesh(sharedGeos.policeRoof, policeWhiteMat);
     roof.position.set(0, 1.69, -0.05);
+    roof.castShadow = true;
     group.add(roof);
 
-    // Flashing red/blue siren bar
+    // Flashing red/blue siren bar (per-instance materials because game.js animates them!)
     const redMat = new THREE.MeshBasicMaterial({ color: 0xff2233 });
     const blueMat = new THREE.MeshBasicMaterial({ color: 0x2288ff });
-    const lightRed = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.2, 0.26), redMat);
+    const lightRed = new THREE.Mesh(sharedGeos.policeLight, redMat);
     lightRed.position.set(-0.34, 1.84, 0.05);
-    const lightBlue = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.2, 0.26), blueMat);
+    const lightBlue = new THREE.Mesh(sharedGeos.policeLight, blueMat);
     lightBlue.position.set(0.34, 1.84, 0.05);
     group.add(lightRed, lightBlue);
 
     // Searchlight cone that sweeps toward the player's balcony!
-    const coneGeo = new THREE.ConeGeometry(2.6, 18, 16, 1, true);
-    coneGeo.translate(0, -9, 0);
-    coneGeo.rotateX(-Math.PI / 2);
     const coneMat = new THREE.MeshBasicMaterial({
       color: 0x7ab8ff,
       transparent: true,
@@ -236,38 +352,39 @@ export function createVehicleMesh(typeKey) {
       side: THREE.DoubleSide,
       depthWrite: false
     });
-    const cone = new THREE.Mesh(coneGeo, coneMat);
+    const cone = new THREE.Mesh(sharedGeos.policeCone, coneMat);
     cone.position.set(0, 1.85, 0.1);
     group.add(cone);
 
     wheels = addWheels(group, 0.96, 1.36, -1.36);
-    addLights(group, 0.96, 0.76, 2.24, -2.24);
+    addLightsAndBumpers(group, 0.96, 0.76, 2.24, -2.24);
     hitBoxSize = [2.3, 1.9, 4.7];
+    hitGeo = sharedGeos.hitPolice;
     policeExtras = { lightRed, lightBlue, redMat, blueMat, cone, coneMat };
   } else {
     // Standard sedan
-    const base = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.72, 4.2), bodyMat);
+    const base = new THREE.Mesh(sharedGeos.sedanBase, bodyMat);
     base.position.y = 0.72;
+    base.castShadow = true;
     group.add(base);
 
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.62, 2.1), glassMat);
+    const cabin = new THREE.Mesh(sharedGeos.sedanCabin, glassMat);
     cabin.position.set(0, 1.35, -0.1);
     group.add(cabin);
 
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.12, 1.9), bodyMat);
+    const roof = new THREE.Mesh(sharedGeos.sedanRoof, bodyMat);
     roof.position.set(0, 1.67, -0.1);
+    roof.castShadow = true;
     group.add(roof);
 
     wheels = addWheels(group, 0.94, 1.3, -1.3);
-    addLights(group, 0.94, 0.75, 2.11, -2.11);
+    addLightsAndBumpers(group, 0.94, 0.75, 2.11, -2.11);
   }
 
   // Invisible slightly forgiving hitbox for comfortable Quest 3 aiming
-  const hitMesh = new THREE.Mesh(
-    new THREE.BoxGeometry(hitBoxSize[0] * 1.18, hitBoxSize[1] * 1.25, hitBoxSize[2] * 1.12),
-    new THREE.MeshBasicMaterial({ visible: false })
-  );
+  const hitMesh = new THREE.Mesh(hitGeo, hitMat);
   hitMesh.position.y = hitBoxSize[1] * 0.55;
+  hitMesh.userData.entityType = spec.isPolice ? 'police' : spec.isRed ? 'red-target' : 'civilian';
   group.add(hitMesh);
 
   return { group, hitMesh, wheels, spec, policeExtras };

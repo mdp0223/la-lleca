@@ -2,7 +2,7 @@
 
 Juego interactivo en **Realidad Mixta (MR)** y **Realidad Virtual (VR)** para jugar desde la ventana de tu pieza o el balcón con los autos que pasan por la calle.
 
-👉 **Jugar en vivo:** https://faamdq95.github.io/la-lleca/
+👉 **Jugar en vivo:** https://mdp0223.github.io/la-lleca/
 
 ## Modos de juego
 - **🎯 Solo Autos Rojos:** dispará a autos rojos (y deportivos dorados bonus) sin tocar los demás.
