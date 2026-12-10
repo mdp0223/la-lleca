@@ -32,14 +32,14 @@ export class XRHud {
     this.group.add(this.buttonGroup);
 
     const modeDefs = [
-      { id: 'mode:red-only', label: '🎯 Rojos', color: '#e63946' },
-      { id: 'mode:police-stealth', label: '🚔 Policía', color: '#3b82f6' },
+      { id: 'mode:classic', label: '🍅 Clásico', color: '#dc2626' },
       { id: 'mode:chaos', label: '💥 Caos', color: '#f59e0b' },
-      { id: 'mode:combined', label: '🔥 Rondas', color: '#8b5cf6' },
-      { id: 'mode:tomatoes', label: '🍅 Tomates', color: '#dc2626' },
+      { id: 'mode:red-only', label: '🎯 Rojos', color: '#e63946' },
       { id: 'mode:baseball', label: '⚾ Bate', color: '#d97706' }
     ];
     const actionDefs = [
+      { id: 'opt:police', label: '🚔 Pol: SÍ', color: '#2563eb' },
+      { id: 'opt:arsenal', label: '🍅 Tomates', color: '#dc2626' },
       { id: 'action:calibrate', label: '📏 Calibrar', color: '#10b981' },
       { id: 'action:restart', label: '🔄 Reiniciar', color: '#475569' },
       { id: 'action:hide-hud', label: '👁️ Ocultar', color: '#334155' },
@@ -51,20 +51,37 @@ export class XRHud {
       defs.forEach((def, idx) => {
         const mesh = this._createButtonMesh(def.label, def.color, btnW, btnH);
         mesh.position.set(-totalW / 2 + btnW / 2 + idx * (btnW + gap), yPos, 0);
-        mesh.userData = { ...mesh.userData, hudAction: def.id, baseColor: def.color };
+        mesh.userData = { ...mesh.userData, hudAction: def.id, baseColor: def.color, label: def.label, isActive: false };
         mesh.renderOrder = 21;
         this.buttonGroup.add(mesh);
         this.buttons.push(mesh);
       });
     };
 
-    addRow(modeDefs, 0.235, 0.085, 0.015, 0);
-    addRow(actionDefs, 0.24, 0.082, 0.02, -0.102);
+    addRow(modeDefs, 0.35, 0.085, 0.02, 0);
+    addRow(actionDefs, 0.235, 0.082, 0.015, -0.102);
 
     this._lastSig = '';
+    this._lastBtnSig = '';
     this.sessionActive = false;
     this.userHidden = false;
     this.setVisible(false);
+  }
+
+  _drawButtonCanvas(c, ctx, label, bgColor, isActive = false) {
+    ctx.clearRect(0, 0, c.width, c.height);
+    ctx.fillStyle = bgColor;
+    ctx.beginPath();
+    ctx.roundRect(4, 4, 248, 88, 20);
+    ctx.fill();
+    ctx.lineWidth = isActive ? 8 : 5;
+    ctx.strokeStyle = isActive ? '#fde047' : 'rgba(255,255,255,0.45)';
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 32px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, 128, 50, 232);
   }
 
   _createButtonMesh(label, bgColor, w, h) {
@@ -72,18 +89,7 @@ export class XRHud {
     c.width = 256;
     c.height = 96;
     const ctx = c.getContext('2d');
-    ctx.fillStyle = bgColor;
-    ctx.beginPath();
-    ctx.roundRect(4, 4, 248, 88, 20);
-    ctx.fill();
-    ctx.lineWidth = 5;
-    ctx.strokeStyle = 'rgba(255,255,255,0.45)';
-    ctx.stroke();
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '800 34px system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(label, 128, 50, 232);
+    this._drawButtonCanvas(c, ctx, label, bgColor, false);
 
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
@@ -96,25 +102,35 @@ export class XRHud {
     return mesh;
   }
 
-  setActionLabel(actionId, label, bgColor = null) {
+  setActionLabel(actionId, label, bgColor = null, isActive = false) {
     const btn = this.buttons.find((b) => b.userData.hudAction === actionId);
     if (!btn) return;
     const { _canvas: c, _ctx: ctx, _tex: tex } = btn.userData;
     const bg = bgColor || btn.userData._bg;
-    ctx.clearRect(0, 0, c.width, c.height);
-    ctx.fillStyle = bg;
-    ctx.beginPath();
-    ctx.roundRect(4, 4, 248, 88, 20);
-    ctx.fill();
-    ctx.lineWidth = 5;
-    ctx.strokeStyle = 'rgba(255,255,255,0.45)';
-    ctx.stroke();
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '800 34px system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(label, 128, 50, 232);
+    btn.userData.label = label;
+    btn.userData._bg = bg;
+    btn.userData.isActive = isActive;
+    this._drawButtonCanvas(c, ctx, label, bg, isActive);
     tex.needsUpdate = true;
+  }
+
+  _syncButtonStates(state) {
+    const policeOn = Boolean(state.options?.police);
+    const mixedOn = state.options?.arsenal === 'mixed';
+    const btnSig = `${state.mode}|${policeOn ? 1 : 0}|${mixedOn ? 1 : 0}`;
+    if (btnSig === this._lastBtnSig) return;
+    this._lastBtnSig = btnSig;
+
+    for (const btn of this.buttons) {
+      const act = btn.userData.hudAction;
+      if (act.startsWith('mode:')) {
+        const modeId = act.slice(5);
+        this.setActionLabel(act, btn.userData.label, btn.userData.baseColor, modeId === state.mode);
+      }
+    }
+
+    this.setActionLabel('opt:police', policeOn ? '🚔 Pol: SÍ' : '🕊️ Pol: NO', policeOn ? '#2563eb' : '#475569', policeOn);
+    this.setActionLabel('opt:arsenal', mixedOn ? '🎒 Variado' : '🍅 Tomates', mixedOn ? '#ea580c' : '#dc2626', mixedOn);
   }
 
   setVisible(v) {
@@ -167,9 +183,18 @@ export class XRHud {
   }
 
   update(state) {
+    this._syncButtonStates(state);
+
+    const policeOn = Boolean(state.options?.police);
+    const arsenal = state.options?.arsenal || 'tomatoes';
+    const nextSpec = state.nextProjectileSpec;
     const sig = [
       state.mode,
       state.modeLabel,
+      policeOn ? 1 : 0,
+      arsenal,
+      state.nextProjectile || 'tomato',
+      state.hasLives ? 1 : 0,
       state.score,
       state.combo,
       state.lives,
@@ -179,7 +204,7 @@ export class XRHud {
       state.banner,
       state.gameOver ? 1 : 0,
       state.lastThrow
-        ? `${state.lastThrow.kind || ''}:${state.lastThrow.speedKmh}:${state.lastThrow.forcePct}:${state.lastThrow.severity || ''}`
+        ? `${state.lastThrow.kind || ''}:${state.lastThrow.projectileType || ''}:${state.lastThrow.speedKmh}:${state.lastThrow.forcePct}:${state.lastThrow.sweetSpot ? 1 : 0}`
         : ''
     ].join('|');
 
@@ -200,18 +225,21 @@ export class XRHud {
     ctx.strokeStyle = state.policeDanger > 0.35 ? '#ff4d6d' : 'rgba(111, 155, 255, 0.55)';
     ctx.stroke();
 
-    // Top row: Mode | Score | Combo | Lives
+    // Top row: Mode | Options | Round | Lives
+    const optTag = `${policeOn ? '🚔 Pol' : '🕊️ Libre'} · ${arsenal === 'mixed' ? '🎒 Variado' : '🍅 Tomates'}`;
     ctx.fillStyle = '#93c5fd';
-    ctx.font = '800 34px system-ui, sans-serif';
+    ctx.font = '800 30px system-ui, sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText(`LA LLECA · ${state.modeLabel.toUpperCase()}`, 36, 58);
+    ctx.fillText(`LA LLECA · ${state.modeLabel.toUpperCase()} · ${optTag}`, 36, 58, 690);
 
     ctx.textAlign = 'right';
-    ctx.fillStyle = '#fb7185';
-    const hearts = '♥'.repeat(Math.max(0, state.lives)) + '♡'.repeat(Math.max(0, 3 - state.lives));
+    ctx.fillStyle = state.hasLives ? '#fb7185' : '#4ade80';
+    const hearts = state.hasLives
+      ? '♥'.repeat(Math.max(0, state.lives)) + '♡'.repeat(Math.max(0, 3 - state.lives))
+      : '∞ Libre';
     ctx.fillText(`Ronda ${state.round}   ${hearts}`, 988, 58);
 
-    // Middle row: Score + Crouch status
+    // Middle row: Score + Combo + Telemetry
     ctx.textAlign = 'left';
     ctx.fillStyle = '#ffffff';
     ctx.font = '900 58px system-ui, sans-serif';
@@ -220,48 +248,44 @@ export class XRHud {
     if (state.combo > 1) {
       ctx.fillStyle = '#facc15';
       ctx.font = '900 44px system-ui, sans-serif';
-      ctx.fillText(`x${state.combo}`, 360, 130);
+      ctx.fillText(`x${state.combo}`, 350, 130);
     }
 
-    // Crouch / Police / Tomato / Baseball telemetry pill
+    const nextText = nextSpec ? `${nextSpec.icon} ${nextSpec.label} ${nextSpec.weightLabel || ''}`.trim() : '🍅 Tomate';
     ctx.textAlign = 'right';
-    if (state.mode === 'baseball') {
+    if (policeOn && state.policeDanger > 0.05 && !state.crouched) {
+      ctx.fillStyle = '#fde047';
+      ctx.font = '900 36px system-ui, sans-serif';
+      ctx.fillText('🚔 ¡AGACHATE YA!', 988, 128, 540);
+    } else if (policeOn && state.crouched) {
+      ctx.fillStyle = '#4ade80';
+      ctx.font = '800 34px system-ui, sans-serif';
+      ctx.fillText(`🛡️ AGACHADO · ${nextText}`, 988, 128, 540);
+    } else if (state.mode === 'baseball') {
       if (state.lastThrow) {
+        const icon = state.lastThrow.projectileIcon || '🍅';
         const tag = state.lastThrow.sweetSpot ? ' · ¡Pleno!' : '';
         ctx.fillStyle = state.lastThrow.forcePct >= 70 ? '#fde047' : '#fb923c';
-        ctx.font = '800 33px system-ui, sans-serif';
-        ctx.fillText(`⚾ 🍅 ${state.lastThrow.speedKmh} km/h (${state.lastThrow.forcePct}%)${tag}`, 988, 128, 560);
+        ctx.font = '800 32px system-ui, sans-serif';
+        ctx.fillText(`⚾ ${icon} ${state.lastThrow.speedKmh} km/h (${state.lastThrow.forcePct}%)${tag}`, 988, 128, 560);
       } else {
         ctx.fillStyle = '#fde68a';
         ctx.font = '800 30px system-ui, sans-serif';
-        ctx.fillText('⚾ Bate + 🍅 Toque rápido eleva · A/B/Y: mano', 988, 128, 560);
+        ctx.fillText(`⚾ Sigue: ${nextText} · A/B/Y: mano`, 988, 128, 560);
       }
-    } else if (state.mode === 'tomatoes') {
-      if (state.lastThrow) {
-        ctx.fillStyle = state.lastThrow.forcePct >= 75 ? '#facc15' : '#fb923c';
-        ctx.font = '800 34px system-ui, sans-serif';
-        ctx.fillText(`🍅 ${state.lastThrow.speedKmh} km/h · Fuerza ${state.lastThrow.forcePct}%`, 988, 128);
-      } else {
-        ctx.fillStyle = '#fca5a5';
-        ctx.font = '800 32px system-ui, sans-serif';
-        ctx.fillText('🍅 Agarrá y lanzá con los mandos', 988, 128);
-      }
-    } else if (state.crouched) {
-      ctx.fillStyle = '#4ade80';
-      ctx.font = '800 38px system-ui, sans-serif';
-      ctx.fillText('🛡️ AGACHADO (OCULTO)', 988, 128);
-    } else if (state.policeDanger > 0.05) {
-      ctx.fillStyle = '#fde047';
-      ctx.font = '900 38px system-ui, sans-serif';
-      ctx.fillText('🚔 ¡AGACHATE YA!', 988, 128);
+    } else if (state.lastThrow) {
+      const icon = state.lastThrow.projectileIcon || '🍅';
+      ctx.fillStyle = state.lastThrow.forcePct >= 75 ? '#facc15' : '#fb923c';
+      ctx.font = '800 32px system-ui, sans-serif';
+      ctx.fillText(`${icon} ${state.lastThrow.speedKmh} km/h (${state.lastThrow.forcePct}%) · Sigue: ${nextText}`, 988, 128, 560);
     } else {
-      ctx.fillStyle = '#94a3b8';
-      ctx.font = '700 32px system-ui, sans-serif';
-      ctx.fillText('Parado en el balcón', 988, 128);
+      ctx.fillStyle = '#fca5a5';
+      ctx.font = '800 31px system-ui, sans-serif';
+      ctx.fillText(`En mano: ${nextText} · Agarrá y lanzá`, 988, 128, 560);
     }
 
     // Bottom banner / Danger bar
-    if (state.policeDanger > 0.02) {
+    if (policeOn && state.policeDanger > 0.02) {
       ctx.fillStyle = 'rgba(255,255,255,0.16)';
       ctx.beginPath();
       ctx.roundRect(36, 174, 952, 22, 11);
@@ -277,10 +301,8 @@ export class XRHud {
     ctx.font = '700 30px system-ui, sans-serif';
     const defaultHint =
       state.mode === 'baseball'
-        ? 'Toque rápido para elevar el tomate y batealo · X (izq): ocultar menú'
-        : state.mode === 'tomatoes'
-          ? 'Mantené agarre o gatillo, mové el brazo y soltá · X (izq): ocultar menú'
-          : 'Apuntá a la calle y dispará con el gatillo · X (izq): ocultar menú';
+        ? 'Toque rápido eleva y batealo hacia los autos · X (izq): ocultar menú'
+        : 'Mantené agarre o gatillo, mové el brazo y soltá · X (izq): ocultar menú';
     const msg = state.gameOver
       ? `FIN DE LA PARTIDA — ${state.score} pts · Apuntá a "Reiniciar"`
       : state.banner || defaultHint;

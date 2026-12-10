@@ -1,8 +1,13 @@
 import * as THREE from 'three';
 import { StreetSystem, MAPS } from './environment.js';
 import { XRHud } from './xr-hud.js';
-import { LaLlecaGame, MODES } from './game.js';
-import { ControllerThrowTracker, createTomatoMesh } from './tomatoes.js';
+import { LaLlecaGame, MODES, normalizeModeId, resolveMatchOptions } from './game.js';
+import {
+  ControllerThrowTracker,
+  createProjectileMesh,
+  MIXED_PROJECTILE_POOL,
+  PROJECTILES
+} from './tomatoes.js';
 import { BaseballBatTracker, createBaseballBatMesh } from './baseball.js';
 import { sound } from './audio.js';
 import { createCarVision, listVideoDevices, openCameraStream, saveCameraId } from './vision.js';
@@ -150,9 +155,22 @@ const lightTips = document.getElementById('light-tips');
 const btnMeasureLight = document.getElementById('btn-measure-light');
 const btnLightCta = document.getElementById('btn-light-cta');
 
-let selectedMode = 'combined';
+let selectedMode = 'classic';
+let selectedOptions = { ...MODES.classic.defaults };
 let currentLightReport = loadSharedLightSample() || estimateLightFromClock();
 let currentLightCta = null;
+
+function syncMenuOptionButtons() {
+  document.querySelectorAll('.mode-card').forEach((c) => {
+    c.classList.toggle('active', c.dataset.mode === selectedMode);
+  });
+  document.querySelectorAll('[data-police]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.police === String(selectedOptions.police));
+  });
+  document.querySelectorAll('[data-arsenal]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.arsenal === selectedOptions.arsenal);
+  });
+}
 
 function renderLightAdvisor(report = currentLightReport) {
   currentLightReport = report;
@@ -232,12 +250,33 @@ startAmbientLightSensor((reading) => {
 
 document.querySelectorAll('.mode-card').forEach((card) => {
   card.addEventListener('click', () => {
-    document.querySelectorAll('.mode-card').forEach((c) => c.classList.remove('active'));
-    card.classList.add('active');
-    selectedMode = card.dataset.mode;
+    selectedMode = normalizeModeId(card.dataset.mode);
+    selectedOptions = { ...MODES[selectedMode].defaults };
+    syncMenuOptionButtons();
     renderLightAdvisor(currentLightReport);
   });
 });
+
+document.querySelectorAll('[data-police]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    selectedOptions = resolveMatchOptions(selectedMode, {
+      ...selectedOptions,
+      police: btn.dataset.police === 'true'
+    });
+    syncMenuOptionButtons();
+  });
+});
+
+document.querySelectorAll('[data-arsenal]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    selectedOptions = resolveMatchOptions(selectedMode, {
+      ...selectedOptions,
+      arsenal: btn.dataset.arsenal
+    });
+    syncMenuOptionButtons();
+  });
+});
+syncMenuOptionButtons();
 
 let selectedMap = 'balcony';
 const dFlipBtn = document.getElementById('d-flip-view');
@@ -297,8 +336,11 @@ function flipBridgeView() {
 
 // Initialize Camera XR and Camera 2D engines
 const cameraXR = new CameraXRGame(scene, hud, {
-  onFallback2D: (mode) => {
-    pendingFallback2DMode = mode;
+  onFallback2D: (mode, options) => {
+    pendingFallback2DMode = {
+      mode: normalizeModeId(mode),
+      options: resolveMatchOptions(mode, options)
+    };
     if (currentSession) currentSession.end().catch(() => {});
   },
   onLightUpdate: (report) => renderLightAdvisor(report)
@@ -311,17 +353,23 @@ const camera2D = new Camera2DGame(camera2DRoot, {
     stopCameraStream();
     overlay.classList.remove('hidden');
   },
-  onSwitchXR: (mode) => {
-    selectedMode = mode;
+  onSwitchXR: (mode, options) => {
+    selectedMode = normalizeModeId(mode);
+    selectedOptions = resolveMatchOptions(selectedMode, options);
+    syncMenuOptionButtons();
     launchCameraAI('xr');
   },
-  onSwitchVR: (mode) => {
-    selectedMode = mode;
+  onSwitchVR: (mode, options) => {
+    selectedMode = normalizeModeId(mode);
+    selectedOptions = resolveMatchOptions(selectedMode, options);
+    syncMenuOptionButtons();
     stopCameraStream();
     startXR('immersive-vr', 'virtual');
   },
-  onSwitchDesktop: (mode) => {
-    selectedMode = mode;
+  onSwitchDesktop: (mode, options) => {
+    selectedMode = normalizeModeId(mode);
+    selectedOptions = resolveMatchOptions(selectedMode, options);
+    syncMenuOptionButtons();
     stopCameraStream();
     btnDesktop.click();
   },
@@ -411,7 +459,7 @@ async function launchCameraAI(viewKind) {
       overlay.classList.add('hidden');
       desktopHud.classList.add('hidden');
       camera2D.setXRSupported(aiState.arSupported, aiState.vrSupported);
-      camera2D.start({ vision, stream, mode: selectedMode });
+      camera2D.start({ vision, stream, mode: selectedMode, options: { ...selectedOptions } });
     } else {
       await startXR('immersive-ar', 'camera-ai');
     }
@@ -441,7 +489,7 @@ videoFileInput.addEventListener('change', async () => {
     overlay.classList.add('hidden');
     desktopHud.classList.add('hidden');
     camera2D.setXRSupported(false);
-    camera2D.start({ vision, fileUrl: aiState.fileUrl, mode: selectedMode });
+    camera2D.start({ vision, fileUrl: aiState.fileUrl, mode: selectedMode, options: { ...selectedOptions } });
   } catch (err) {
     aiStatus.textContent = '⚠️ Error IA';
     aiNote.textContent = `No se pudo cargar el video: ${err?.message || err}`;
@@ -457,11 +505,15 @@ btnAiVideo.addEventListener('click', () => videoFileInput.click());
 // Quest 3 Controllers + Grip spaces (for realistic tomato throwing & baseball bat) + laser beams
 const controllers = [];
 
+function getActiveXREngine() {
+  return xrModeKind === 'camera-ai' ? cameraXR : game;
+}
+
 function isXRTomatoModeActive() {
   if (xrModeKind === 'camera-ai') {
-    return cameraXR.active && cameraXR.isTomatoMode();
+    return cameraXR.active && cameraXR.isThrowMode();
   }
-  return game.running && game.isTomatoMode() && game.calStep === 0;
+  return game.running && game.isThrowMode() && game.calStep === 0;
 }
 
 function isXRBaseballModeActive() {
@@ -496,7 +548,7 @@ function getDesktopChargeVelocity(charge01, targetRayDir = null) {
     dir.y += 0.14 + charge01 * 0.12;
     dir.normalize();
   }
-  const speed = 7.2 + charge01 * 16.3;
+  const speed = 7.2 + charge01 * 18.8;
   return dir.multiplyScalar(speed);
 }
 
@@ -511,8 +563,9 @@ function resetAllControllerTrackers() {
   for (const ctrl of controllers) {
     ctrl.userData.tracker.reset();
     ctrl.userData.batTracker.reset();
-    ctrl.userData.heldTomato.visible = false;
-    ctrl.userData.readyTomato.visible = false;
+    ctrl.userData.heldType = 'tomato';
+    for (const m of Object.values(ctrl.userData.heldMeshes)) m.visible = false;
+    for (const m of Object.values(ctrl.userData.readyMeshes)) m.visible = false;
     ctrl.userData.batMesh.visible = false;
   }
 }
@@ -544,18 +597,24 @@ function buildController(index) {
   const laser = new THREE.Line(lineGeo, lineMat);
   ctrl.add(laser);
 
-  // Tomato holder sits on the physical grip palm (falls back to ctrl for hand-tracking pinch)
+  // Projectile holder sits on the physical grip palm (falls back to ctrl for hand-tracking pinch)
   const tomatoHolder = new THREE.Group();
   tomatoHolder.position.set(0, 0.025, -0.055);
   grip.add(tomatoHolder);
 
-  const heldTomato = createTomatoMesh({ scale: 1.02 });
-  heldTomato.visible = false;
-  tomatoHolder.add(heldTomato);
+  const heldMeshes = {};
+  const readyMeshes = {};
+  for (const pType of MIXED_PROJECTILE_POOL) {
+    const hm = createProjectileMesh(pType, { scale: 1.02 });
+    hm.visible = false;
+    tomatoHolder.add(hm);
+    heldMeshes[pType] = hm;
 
-  const readyTomato = createTomatoMesh({ ghost: true, scale: 0.74 });
-  readyTomato.visible = false;
-  tomatoHolder.add(readyTomato);
+    const rm = createProjectileMesh(pType, { ghost: true, scale: 0.74 });
+    rm.visible = false;
+    tomatoHolder.add(rm);
+    readyMeshes[pType] = rm;
+  }
 
   // Baseball bat holder sits on physical grip palm (reparented alongside tomatoHolder)
   const batHolder = new THREE.Group();
@@ -582,8 +641,9 @@ function buildController(index) {
     lineMat,
     reticle,
     tomatoHolder,
-    heldTomato,
-    readyTomato,
+    heldMeshes,
+    readyMeshes,
+    heldType: 'tomato',
     batHolder,
     batMesh,
     tracker,
@@ -604,14 +664,21 @@ function buildController(index) {
     }
   }
 
+  function hideHeldAndReadyMeshes() {
+    for (const m of Object.values(heldMeshes)) m.visible = false;
+    for (const m of Object.values(readyMeshes)) m.visible = false;
+  }
+
   function tryGrabTomato(source) {
     if (!isTomatoHandController(ctrl)) return false;
-    const isGameOver = xrModeKind === 'camera-ai' ? cameraXR.gameOver : game.gameOver;
-    if (isGameOver || tracker.holding) return false;
+    const eng = getActiveXREngine();
+    if (eng.gameOver || tracker.holding) return false;
 
+    const grabbedType = eng.consumeNextProjectile();
+    ctrl.userData.heldType = grabbedType;
     tracker.beginHold(source, performance.now() * 0.001);
-    heldTomato.visible = true;
-    readyTomato.visible = false;
+    hideHeldAndReadyMeshes();
+    if (heldMeshes[grabbedType]) heldMeshes[grabbedType].visible = true;
     sound.playTomatoGrab();
     pulseHaptic(0.3, 30);
     return true;
@@ -621,7 +688,7 @@ function buildController(index) {
     if (!tracker.holding || tracker.holdSource !== source) return;
     tracker.holding = false;
     tracker.holdSource = null;
-    heldTomato.visible = false;
+    for (const m of Object.values(heldMeshes)) m.visible = false;
 
     if (!isTomatoHandController(ctrl)) return;
 
@@ -630,6 +697,7 @@ function buildController(index) {
     tempThrowDir.set(0, 0, -1).applyMatrix4(tempMatrix).normalize();
 
     const rel = tracker.computeRelease(performance.now() * 0.001, tempThrowDir);
+    const heldType = ctrl.userData.heldType || 'tomato';
 
     // In Baseball mode, a quick tap on the tomato hand pops a clean vertical self-toss right in front of your bat!
     if (isXRBaseballModeActive() && (rel.wasQuickTap || (rel.holdDuration < 0.36 && rel.rawSpeed < 1.35))) {
@@ -644,8 +712,8 @@ function buildController(index) {
 
     const res =
       xrModeKind === 'camera-ai'
-        ? cameraXR.throwTomato(rel.origin, rel.velocity, rel.angularVelocity, rel)
-        : game.throwTomato(rel.origin, rel.velocity, rel.angularVelocity, rel);
+        ? cameraXR.throwTomato(rel.origin, rel.velocity, rel.angularVelocity, { ...rel, projectileType: heldType })
+        : game.throwTomato(rel.origin, rel.velocity, rel.angularVelocity, { ...rel, projectileType: heldType });
 
     if (res?.thrown) {
       pulseHaptic(0.32 + rel.force01 * 0.64, Math.round(40 + rel.force01 * 70));
@@ -678,8 +746,7 @@ function buildController(index) {
     ctrl.userData.hasGrip = false;
     tracker.reset();
     batTracker.reset();
-    heldTomato.visible = false;
-    readyTomato.visible = false;
+    hideHeldAndReadyMeshes();
     batMesh.visible = false;
     reticle.visible = false;
   });
@@ -726,6 +793,12 @@ function buildController(index) {
         return;
       }
       const res = xrModeKind === 'camera-ai' ? cameraXR.handleShot(raycaster) : game.handleShot(raycaster);
+      if (res.ui) {
+        const eng = getActiveXREngine();
+        selectedMode = eng.mode;
+        selectedOptions = { ...eng.options };
+        syncMenuOptionButtons();
+      }
       pulseHaptic(res.calibrated ? 0.35 : 0.3, 45);
       lineMat.color.setHex(res.calibrated ? 0x4ade80 : 0xffffff);
       setTimeout(() => lineMat.color.setHex(0x38bdf8), 90);
@@ -861,9 +934,11 @@ async function startXR(sessionMode, kind = 'virtual') {
       cameraXR.stop();
 
       if (pendingFallback2DMode) {
-        const modeToOpen = pendingFallback2DMode;
+        const nextPending = pendingFallback2DMode;
         pendingFallback2DMode = null;
-        selectedMode = modeToOpen;
+        selectedMode = normalizeModeId(nextPending.mode);
+        selectedOptions = resolveMatchOptions(selectedMode, nextPending.options);
+        syncMenuOptionButtons();
         launchCameraAI('2d');
       } else {
         stopCameraStream();
@@ -877,9 +952,14 @@ async function startXR(sessionMode, kind = 'virtual') {
     }
 
     if (kind === 'camera-ai') {
-      cameraXR.start({ vision: aiState.vision, videoEl: aiState.videoEl, mode: selectedMode });
+      cameraXR.start({
+        vision: aiState.vision,
+        videoEl: aiState.videoEl,
+        mode: selectedMode,
+        options: { ...selectedOptions }
+      });
     } else {
-      game.start(selectedMode);
+      game.start(selectedMode, { ...selectedOptions });
       if (isMRSession) {
         game.setBanner('MR listo · Tocá "Calibrar" en el panel para alinear con tu calle real', 5);
       }
@@ -909,7 +989,7 @@ btnDesktop.addEventListener('click', () => {
   hud.setVisible(false);
   overlay.classList.add('hidden');
   desktopHud.classList.remove('hidden');
-  game.start(selectedMode);
+  game.start(selectedMode, { ...selectedOptions });
   if (isBridge) {
     game.setBanner('🌉 Puente Dr. Arturo Illia · Tocá "Otro lado" (o Q) / arrastrá para mirar ambos lados', 5);
   }
@@ -945,6 +1025,15 @@ document.querySelectorAll('#desktop-hud .d-mode-btn').forEach((btn) => {
     game.tomatoes.hideArcPreview();
     game.setMode(btn.dataset.mode);
   });
+});
+
+const dTogglePolice = document.getElementById('d-toggle-police');
+const dToggleArsenal = document.getElementById('d-toggle-arsenal');
+dTogglePolice?.addEventListener('click', () => {
+  game.setOptions({ police: !game.options.police });
+});
+dToggleArsenal?.addEventListener('click', () => {
+  game.setOptions({ arsenal: game.options.arsenal === 'mixed' ? 'tomatoes' : 'mixed' });
 });
 
 const dTossBtn = document.getElementById('d-toss-btn');
@@ -1025,20 +1114,15 @@ canvas.addEventListener('pointerdown', (e) => {
       desktopBatCharge = { pointerId: e.pointerId, startMs: performance.now() };
       return;
     }
-    if (game.isTomatoMode()) {
-      if (game.gameOver) return;
-      desktopThrowCharge = {
-        pointerId: e.pointerId,
-        startMs: performance.now(),
-        lastX: e.clientX,
-        lastY: e.clientY,
-        isTouch: false
-      };
-      sound.playTomatoGrab();
-      return;
-    }
-    raycaster.setFromCamera(mouseNdc, camera);
-    game.handleShot(raycaster);
+    if (game.gameOver) return;
+    desktopThrowCharge = {
+      pointerId: e.pointerId,
+      startMs: performance.now(),
+      lastX: e.clientX,
+      lastY: e.clientY,
+      isTouch: false
+    };
+    sound.playTomatoGrab();
     return;
   }
   // Touch: track drag to look around, or quick tap / hold-release to shoot, throw tomato, or swing bat
@@ -1082,7 +1166,7 @@ function releaseDesktopTomato(clientX, clientY, holdMs) {
   mouseNdc.x = (clientX / window.innerWidth) * 2 - 1;
   mouseNdc.y = -(clientY / window.innerHeight) * 2 + 1;
   raycaster.setFromCamera(mouseNdc, camera);
-  const charge01 = THREE.MathUtils.clamp((holdMs - 80) / 780, 0.12, 1);
+  const charge01 = holdMs < 180 ? 0.56 : THREE.MathUtils.clamp((holdMs - 80) / 780, 0.35, 1);
   const origin = getDesktopThrowOrigin();
   const velocity = getDesktopChargeVelocity(charge01, raycaster.ray.direction);
   const spin = new THREE.Vector3(6 + charge01 * 9, (Math.random() - 0.5) * 4, (Math.random() - 0.5) * 6);
@@ -1104,7 +1188,7 @@ window.addEventListener('pointerup', (e) => {
   if (desktopThrowCharge && !desktopThrowCharge.isTouch && e.pointerId === desktopThrowCharge.pointerId) {
     const holdMs = performance.now() - desktopThrowCharge.startMs;
     desktopThrowCharge = null;
-    if (game.isTomatoMode() && !game.gameOver) {
+    if (game.isThrowMode() && !game.gameOver) {
       releaseDesktopTomato(e.clientX, e.clientY, holdMs);
     } else {
       game.tomatoes.hideArcPreview();
@@ -1124,19 +1208,10 @@ window.addEventListener('pointerup', (e) => {
     }
     return;
   }
-  if (game.isTomatoMode()) {
-    if (wasChargingTomato || isTap) {
-      releaseDesktopTomato(e.clientX, e.clientY, wasChargingTomato ? dtMs : 360);
-    } else {
-      game.tomatoes.hideArcPreview();
-    }
-    return;
-  }
-  if (isTap) {
-    mouseNdc.x = (e.clientX / window.innerWidth) * 2 - 1;
-    mouseNdc.y = -(e.clientY / window.innerHeight) * 2 + 1;
-    raycaster.setFromCamera(mouseNdc, camera);
-    game.handleShot(raycaster);
+  if (wasChargingTomato || isTap) {
+    releaseDesktopTomato(e.clientX, e.clientY, wasChargingTomato ? dtMs : 120);
+  } else {
+    game.tomatoes.hideArcPreview();
   }
 });
 
@@ -1166,12 +1241,12 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyW' || e.code === 'ArrowUp') moveState.fwd = true;
   if (e.code === 'KeyS' || e.code === 'ArrowDown') moveState.back = true;
   if (e.code === 'KeyQ' || e.code === 'KeyE') flipBridgeView();
-  if (e.key === '1') game.setMode('red-only');
-  if (e.key === '2') game.setMode('police-stealth');
-  if (e.key === '3') game.setMode('chaos');
-  if (e.key === '4') game.setMode('combined');
-  if (e.key === '5') game.setMode('tomatoes');
-  if (e.key === '6') game.setMode('baseball');
+  if (e.key === '1') game.setMode('classic');
+  if (e.key === '2') game.setMode('chaos');
+  if (e.key === '3') game.setMode('red-only');
+  if (e.key === '4') game.setMode('baseball');
+  if (e.key === 'p' || e.key === 'P') game.setOptions({ police: !game.options.police });
+  if (e.key === 't' || e.key === 'T') game.setOptions({ arsenal: game.options.arsenal === 'mixed' ? 'tomatoes' : 'mixed' });
   if (e.key === 'r' || e.key === 'R') game.start(game.mode);
 });
 
@@ -1189,19 +1264,51 @@ const dCombo = document.getElementById('d-combo');
 const dLives = document.getElementById('d-lives');
 const dRound = document.getElementById('d-round');
 const dMode = document.getElementById('d-mode');
+const dNextItem = document.getElementById('d-next-item');
 const dCrouch = document.getElementById('d-crouch');
 const dBanner = document.getElementById('d-banner');
 const dDanger = document.getElementById('d-danger-fill');
+const dDangerWrap = document.getElementById('d-danger-wrap');
 
 game.onStateChange = (s) => {
   if (!desktopPlaying) return;
+  const nextSpec = s.nextProjectileSpec || PROJECTILES.tomato;
+  const policeOn = Boolean(s.options?.police);
   dScore.textContent = `${s.score} pts`;
   dCombo.textContent = s.combo > 1 ? `x${s.combo}` : '';
-  dLives.textContent = '♥'.repeat(Math.max(0, s.lives)) + '♡'.repeat(Math.max(0, 3 - s.lives));
+  dLives.textContent = s.hasLives
+    ? '♥'.repeat(Math.max(0, s.lives)) + '♡'.repeat(Math.max(0, 3 - s.lives))
+    : '∞ Libre';
   dRound.textContent = `Ronda ${s.round}`;
   dMode.textContent = MODES[s.mode].label;
-  if (dTossBtn) dTossBtn.classList.toggle('hidden', s.mode !== 'baseball');
-  if (s.mode === 'baseball') {
+  if (dNextItem) dNextItem.textContent = `${nextSpec.icon} ${nextSpec.label} (${nextSpec.weightLabel || '180g'})`;
+  if (dTossBtn) {
+    dTossBtn.classList.toggle('hidden', s.mode !== 'baseball');
+    dTossBtn.textContent = `${nextSpec.icon} Elevar`;
+  }
+  dCrouchBtn.classList.toggle('hidden', !policeOn);
+  if (dDangerWrap) dDangerWrap.classList.toggle('hidden', !policeOn);
+
+  document.querySelectorAll('#desktop-hud .d-mode-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.mode === s.mode);
+  });
+  if (dTogglePolice) {
+    dTogglePolice.textContent = policeOn ? '🚔 Policía: SÍ' : '🕊️ Policía: NO';
+    dTogglePolice.classList.toggle('is-on', policeOn);
+  }
+  if (dToggleArsenal) {
+    const isMixed = s.options?.arsenal === 'mixed';
+    dToggleArsenal.textContent = isMixed ? '🎒 Variado' : '🍅 Solo Tomates';
+    dToggleArsenal.classList.toggle('is-on', isMixed);
+  }
+
+  if (policeOn && s.policeDanger > 0.05 && !s.crouched) {
+    dCrouch.textContent = '🚔 ¡AGACHATE! (C / Espacio)';
+    dCrouch.className = 'pill danger';
+  } else if (policeOn && s.crouched) {
+    dCrouch.textContent = `🛡️ AGACHADO · Sigue: ${nextSpec.icon} ${nextSpec.label}`;
+    dCrouch.className = 'pill ok';
+  } else if (s.mode === 'baseball') {
     if (desktopBatCharge || touchDrag?.chargingBat) {
       const startMs = desktopBatCharge ? desktopBatCharge.startMs : touchDrag.t0;
       const pct = Math.round(THREE.MathUtils.clamp((performance.now() - startMs - 40) / 620, 0.25, 1) * 100);
@@ -1209,31 +1316,32 @@ game.onStateChange = (s) => {
       dCrouch.className = 'pill ok';
     } else if (s.lastThrow && s.lastThrow.kind === 'bat-tomato') {
       const sev = s.lastThrow.sweetSpot ? ' · ¡Pleno!' : '';
-      dCrouch.textContent = `⚾ 🍅 ${s.lastThrow.speedKmh} km/h (${s.lastThrow.forcePct}%)${sev} · Espacio/Click der: elevar`;
+      const icon = s.lastThrow.projectileIcon || '🍅';
+      dCrouch.textContent = `⚾ ${icon} ${s.lastThrow.speedKmh} km/h (${s.lastThrow.forcePct}%)${sev} · Espacio/Click der: elevar`;
       dCrouch.className = 'pill accent';
     } else {
-      dCrouch.textContent = '⚾ Click izq (mantené): batear · Espacio / Click der: elevar tomate';
+      dCrouch.textContent = `⚾ Click izq: batear · Espacio / Click der: elevar (${nextSpec.icon})`;
       dCrouch.className = 'pill';
     }
-  } else if (s.mode === 'tomatoes') {
-    if (desktopThrowCharge || touchDrag?.chargingTomato) {
-      const startMs = desktopThrowCharge ? desktopThrowCharge.startMs : touchDrag.t0;
-      const pct = Math.round(THREE.MathUtils.clamp((performance.now() - startMs - 80) / 780, 0.12, 1) * 100);
-      dCrouch.textContent = `🍅 Fuerza ${pct}% · Soltá para arrojar`;
-      dCrouch.className = 'pill ok';
-    } else if (s.lastThrow) {
-      dCrouch.textContent = `🍅 ${s.lastThrow.speedKmh} km/h · Fuerza ${s.lastThrow.forcePct}% · Mantené click y soltá`;
-      dCrouch.className = 'pill accent';
-    } else {
-      dCrouch.textContent = '🍅 Mantené click (o tocá) para cargar fuerza y soltá para arrojar';
-      dCrouch.className = 'pill';
-    }
+  } else if (desktopThrowCharge || touchDrag?.chargingTomato) {
+    const startMs = desktopThrowCharge ? desktopThrowCharge.startMs : touchDrag.t0;
+    const holdMs = performance.now() - startMs;
+    const c01 = holdMs < 180 ? 0.56 : THREE.MathUtils.clamp((holdMs - 80) / 780, 0.35, 1);
+    const pct = Math.round(c01 * 100);
+    dCrouch.textContent = `${nextSpec.icon} Fuerza ${pct}% · Soltá para arrojar`;
+    dCrouch.className = 'pill ok';
+  } else if (s.lastThrow) {
+    const icon = s.lastThrow.projectileIcon || '🍅';
+    dCrouch.textContent = `${icon} ${s.lastThrow.speedKmh} km/h (${s.lastThrow.forcePct}%) · Sigue: ${nextSpec.icon} ${nextSpec.label}`;
+    dCrouch.className = 'pill accent';
   } else {
-    dCrouch.textContent = s.crouched ? '🛡️ AGACHADO' : s.policeDanger > 0.05 ? '🚔 ¡AGACHATE! (C / Espacio)' : 'Parado (C / Espacio para agacharte)';
-    dCrouch.className = s.crouched ? 'pill ok' : s.policeDanger > 0.05 ? 'pill danger' : 'pill';
+    dCrouch.textContent = policeOn
+      ? `${nextSpec.icon} Click/mantener: arrojar · C/Espacio: agacharte`
+      : `${nextSpec.icon} Click rápido o mantené para apuntar con arco`;
+    dCrouch.className = 'pill';
   }
   dBanner.textContent = s.banner || '';
-  dDanger.style.width = `${Math.round(s.policeDanger * 100)}%`;
+  dDanger.style.width = `${policeOn ? Math.round(s.policeDanger * 100) : 0}%`;
 };
 
 window.addEventListener('resize', () => {
@@ -1319,12 +1427,19 @@ renderer.setAnimationLoop((_t, xrFrame) => {
         poseNode.getWorldQuaternion(tempThrowQuat);
         ud.tracker.sample(tempThrowPos, tempThrowQuat, nowSec);
 
-        // Subtle windup haptic & tomato squash/pulse when whipping your arm fast!
+        // Subtle windup haptic & projectile squash/pulse when whipping your arm fast!
         if (ud.tracker.holding) {
-          ud.heldTomato.scale.setScalar(1.0 + ud.tracker.liveForce01 * 0.14);
+          const heldType = ud.heldType || 'tomato';
+          const pSpec = PROJECTILES[heldType] || PROJECTILES.tomato;
+          const hm = ud.heldMeshes[heldType];
+          if (hm) hm.scale.setScalar(1.0 + ud.tracker.liveForce01 * 0.14);
           if (ud.tracker.liveForce01 > 0.35 && nowMs - ud.lastWindupHapticMs > 48) {
             ud.lastWindupHapticMs = nowMs;
-            gp?.hapticActuators?.[0]?.pulse?.(0.08 + ud.tracker.liveForce01 * 0.22, 22);
+            const massBump = THREE.MathUtils.clamp(Math.log10(pSpec.massKg / 0.18 + 1) * 0.12, -0.04, 0.18);
+            gp?.hapticActuators?.[0]?.pulse?.(
+              THREE.MathUtils.clamp(0.08 + ud.tracker.liveForce01 * 0.22 + massBump, 0.05, 0.55),
+              22
+            );
           }
         }
 
@@ -1404,29 +1519,36 @@ renderer.setAnimationLoop((_t, xrFrame) => {
       if (isBatHand) {
         ud.barrel.visible = false;
         ud.batMesh.visible = true;
-        ud.laser.visible = hoveringHud;
+        ud.laser.visible = hoveringHud || (xrModeKind === 'virtual' && game.calStep > 0);
         ud.reticle.visible = false;
-        ud.heldTomato.visible = false;
-        ud.readyTomato.visible = false;
+        for (const m of Object.values(ud.heldMeshes)) m.visible = false;
+        for (const m of Object.values(ud.readyMeshes)) m.visible = false;
         if (ud.tracker.holding) ud.tracker.reset();
         if (hoveringHud) hoveredHudBtn = uiHits[0].object;
       } else if (isTomatoHand) {
         ud.barrel.visible = false;
         ud.batMesh.visible = false;
-        ud.laser.visible = hoveringHud;
+        ud.laser.visible = hoveringHud || (xrModeKind === 'virtual' && game.calStep > 0);
         ud.reticle.visible = false;
-        ud.heldTomato.visible = ud.connected && ud.tracker.holding;
-        ud.readyTomato.visible = ud.connected && !ud.tracker.holding && !hoveringHud;
-        if (ud.readyTomato.visible) {
-          ud.readyTomato.rotation.y += dt * 1.4;
+        const eng = getActiveXREngine();
+        const queuedType = eng.nextProjectile || 'tomato';
+        const showHeld = ud.connected && ud.tracker.holding;
+        const showReady = ud.connected && !ud.tracker.holding && !hoveringHud;
+        for (const [pType, m] of Object.entries(ud.heldMeshes)) {
+          m.visible = showHeld && pType === (ud.heldType || 'tomato');
+        }
+        for (const [pType, m] of Object.entries(ud.readyMeshes)) {
+          const vis = showReady && pType === queuedType;
+          m.visible = vis;
+          if (vis) m.rotation.y += dt * 1.4;
         }
         if (hoveringHud) hoveredHudBtn = uiHits[0].object;
       } else {
         ud.barrel.visible = true;
         ud.batMesh.visible = false;
         ud.laser.visible = true;
-        ud.heldTomato.visible = false;
-        ud.readyTomato.visible = false;
+        for (const m of Object.values(ud.heldMeshes)) m.visible = false;
+        for (const m of Object.values(ud.readyMeshes)) m.visible = false;
         if (ud.tracker.holding) ud.tracker.reset();
 
         if (hoveringHud) {
@@ -1573,8 +1695,8 @@ renderer.setAnimationLoop((_t, xrFrame) => {
       }
     }
 
-    // Desktop / Mobile 3D tomato throw charge preview arc
-    if (desktopPlaying && game.isTomatoMode() && !game.gameOver) {
+    // Desktop / Mobile 3D projectile throw charge preview arc
+    if (desktopPlaying && game.isThrowMode() && !game.gameOver) {
       if (touchDrag && !touchDrag.chargingTomato && touchDrag.moved < 18 && performance.now() - touchDrag.t0 > 220) {
         touchDrag.chargingTomato = true;
         sound.playTomatoGrab();
@@ -1582,13 +1704,13 @@ renderer.setAnimationLoop((_t, xrFrame) => {
       const activeCharge = desktopThrowCharge || (touchDrag?.chargingTomato ? { startMs: touchDrag.t0, lastX: touchDrag.lastX, lastY: touchDrag.lastY } : null);
       if (activeCharge) {
         const holdMs = performance.now() - activeCharge.startMs;
-        const charge01 = THREE.MathUtils.clamp((holdMs - 80) / 780, 0.12, 1);
+        const charge01 = holdMs < 180 ? 0.56 : THREE.MathUtils.clamp((holdMs - 80) / 780, 0.35, 1);
         mouseNdc.x = (activeCharge.lastX / window.innerWidth) * 2 - 1;
         mouseNdc.y = -(activeCharge.lastY / window.innerHeight) * 2 + 1;
         raycaster.setFromCamera(mouseNdc, camera);
         const origin = getDesktopThrowOrigin();
         const vel = getDesktopChargeVelocity(charge01, raycaster.ray.direction);
-        game.tomatoes.showArcPreview(origin, vel, street.origin.y);
+        game.tomatoes.showArcPreview(origin, vel, street.origin.y, game.nextProjectile, charge01);
       } else {
         game.tomatoes.hideArcPreview();
       }

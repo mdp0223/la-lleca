@@ -492,7 +492,7 @@ export function startAmbientLightSensor(onReading) {
 
 export function getLaLlecaAdvice(
   report,
-  { vrSupported = false, arSupported = false, mode = 'combined', inCamera2D = false } = {}
+  { vrSupported = false, arSupported = false, mode = 'classic', inCamera2D = false } = {}
 ) {
   const meta = LIGHT_LEVELS[report?.level] || LIGHT_LEVELS.moderate;
   const isClock = report?.source === 'clock';
@@ -510,7 +510,7 @@ export function getLaLlecaAdvice(
           'Dejá Cámara IA y MR para cuando haya mejor luz de día.'
         ],
         primaryAction: vrAction,
-        secondaryAction: inCamera2D && mode !== 'chaos' && mode !== 'tomatoes' && mode !== 'baseball' ? { id: 'chaos', label: '💥 Probar modo Caos' } : null,
+        secondaryAction: inCamera2D && mode === 'red-only' ? { id: 'chaos', label: '💥 Probar modo Caos' } : null,
         badgeTarget: 'vr',
         xrShortTip: '🌑 Muy oscuro para Cámara IA/MR · Prendé una luz o pasá a VR'
       };
@@ -526,7 +526,7 @@ export function getLaLlecaAdvice(
           'Si igual usás cámara, acercate a una calle iluminada o cambiá al modo Caos (no depende del color rojo).'
         ],
         primaryAction: vrAction,
-        secondaryAction: inCamera2D && mode !== 'chaos' && mode !== 'tomatoes' && mode !== 'baseball' ? { id: 'chaos', label: '💥 Cambiar a Caos' } : null,
+        secondaryAction: inCamera2D && mode === 'red-only' ? { id: 'chaos', label: '💥 Cambiar a Caos' } : null,
         badgeTarget: 'vr',
         xrShortTip: '🌆 Poca luz para Cámara IA/MR · Jugá VR ahora o buscá mejor luz'
       };

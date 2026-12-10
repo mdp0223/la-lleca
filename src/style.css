@@ -118,9 +118,79 @@ h1 {
 
 .modes-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
-  margin-bottom: 18px;
+  margin-bottom: 14px;
+}
+
+@media (max-width: 600px) {
+  .modes-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.config-panel {
+  background: rgba(15, 23, 42, 0.56);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 13px 14px;
+  margin-bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.config-head {
+  font-size: 14px;
+  color: var(--text);
+}
+
+.config-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.config-row.config-map-row {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.config-label {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.seg-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.seg-btn {
+  background: var(--card);
+  color: var(--muted);
+  border: 1.5px solid var(--border);
+  border-radius: 10px;
+  padding: 7px 12px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.seg-btn:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.seg-btn.active {
+  border-color: var(--accent);
+  background: rgba(56, 189, 248, 0.2);
+  color: #fff;
 }
 
 .mode-card {
@@ -598,7 +668,7 @@ h1 {
   letter-spacing: 2px;
 }
 
-.mini-btn, .d-mode-btn {
+.mini-btn, .d-mode-btn, .opt-toggle-btn {
   pointer-events: auto;
   background: rgba(15, 23, 42, 0.88);
   color: var(--text);
@@ -609,8 +679,20 @@ h1 {
   cursor: pointer;
 }
 
-.mini-btn:hover, .d-mode-btn:hover {
+.mini-btn:hover, .d-mode-btn:hover, .opt-toggle-btn:hover {
   border-color: var(--accent);
+}
+
+.d-mode-btn.active {
+  border-color: var(--accent);
+  background: rgba(56, 189, 248, 0.24);
+  color: #fff;
+}
+
+.opt-toggle-btn.is-on {
+  border-color: #f59e0b;
+  background: rgba(245, 158, 11, 0.22);
+  color: #fde68a;
 }
 
 .hud-mid {
@@ -845,7 +927,7 @@ h1 {
     font-size: 12px;
     padding: 4px 10px;
   }
-  .mini-btn, .d-mode-btn {
+  .mini-btn, .d-mode-btn, .opt-toggle-btn {
     padding: 6px 9px;
     font-size: 12px;
   }

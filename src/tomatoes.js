@@ -8,6 +8,105 @@ const MAX_FLYING = 32;
 const MAX_GROUND_SPLATS = 26;
 const MAX_TRAIL_DOTS = 180;
 
+export const MIXED_PROJECTILE_POOL = ['tomato', 'egg', 'balloon', 'watermelon'];
+
+export const PROJECTILES = {
+  tomato: {
+    id: 'tomato',
+    icon: '🍅',
+    label: 'Tomate',
+    massKg: 0.18,
+    weightLabel: '180g',
+    radius: 0.068,
+    dragAreaFactor: 0.020,
+    minLaunchScale: 0.98,
+    maxLaunchScale: 1.02,
+    batSpeedScale: 1.0,
+    hitPadBonus: 0,
+    splatScale: 1.0,
+    wobbleBonus: 0,
+    scoreMult: 1.0,
+    tag: '',
+    popupColor: '#ff6b6b',
+    trailColor: 0xff6b6b,
+    burstColors: [0xef4444, 0x991b1b, 0xfde68a]
+  },
+  egg: {
+    id: 'egg',
+    icon: '🥚',
+    label: 'Huevo',
+    massKg: 0.06,
+    weightLabel: '60g',
+    radius: 0.052,
+    dragAreaFactor: 0.025,
+    minLaunchScale: 1.14,
+    maxLaunchScale: 1.24,
+    batSpeedScale: 1.14,
+    hitPadBonus: 0,
+    splatScale: 0.92,
+    wobbleBonus: -0.08,
+    scoreMult: 1.15,
+    tag: '¡HUEVAZO!',
+    popupColor: '#fde047',
+    trailColor: 0xfef3c7,
+    burstColors: [0xfefce8, 0xfacc15, 0xf59e0b]
+  },
+  balloon: {
+    id: 'balloon',
+    icon: '🎈',
+    label: 'Bomba de Agua',
+    massKg: 0.45,
+    weightLabel: '450g',
+    radius: 0.082,
+    dragAreaFactor: 0.015,
+    minLaunchScale: 0.80,
+    maxLaunchScale: 0.88,
+    batSpeedScale: 0.86,
+    hitPadBonus: 0.22,
+    splatScale: 1.48,
+    wobbleBonus: 0.22,
+    scoreMult: 1.2,
+    tag: '¡EMPAPADO!',
+    popupColor: '#38bdf8',
+    trailColor: 0x38bdf8,
+    burstColors: [0x38bdf8, 0x0ea5e9, 0xe0f2fe]
+  },
+  watermelon: {
+    id: 'watermelon',
+    icon: '🍉',
+    label: 'Sandía',
+    massKg: 3.2,
+    weightLabel: '3.2kg',
+    radius: 0.11,
+    dragAreaFactor: 0.007,
+    minLaunchScale: 0.56,
+    maxLaunchScale: 0.74,
+    batSpeedScale: 0.68,
+    hitPadBonus: 0.16,
+    splatScale: 1.55,
+    wobbleBonus: 0.4,
+    scoreMult: 1.5,
+    tag: '¡SANDIAZO!',
+    popupColor: '#4ade80',
+    trailColor: 0x4ade80,
+    burstColors: [0xf43f5e, 0x16a34a, 0x1e293b]
+  }
+};
+
+export function computeLaunchSpeedScale(projectileType = 'tomato', force01 = 0.5) {
+  const spec = PROJECTILES[projectileType] || PROJECTILES.tomato;
+  const t = THREE.MathUtils.clamp(force01, 0, 1);
+  return THREE.MathUtils.lerp(spec.minLaunchScale, spec.maxLaunchScale, t);
+}
+
+export function pickProjectileType(arsenal = 'tomatoes', prevType = null) {
+  if (arsenal !== 'mixed') return 'tomato';
+  const candidates = prevType
+    ? MIXED_PROJECTILE_POOL.filter((t) => t !== prevType)
+    : MIXED_PROJECTILE_POOL;
+  return candidates[Math.floor(Math.random() * candidates.length)];
+}
+
 const _vA = new THREE.Vector3();
 const _vB = new THREE.Vector3();
 const _vC = new THREE.Vector3();
@@ -109,11 +208,219 @@ function createSplatTexture(seed = 1) {
   return tex;
 }
 
+function createEggSplatTexture(seed = 1) {
+  const size = 256;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d');
+  const cx = size / 2;
+  const cy = size / 2;
+  let s = seed * 7919 + 31337;
+  const rand = () => {
+    s = (s * 9301 + 49297) % 233280;
+    return s / 233280;
+  };
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  const lobes = 12;
+  ctx.fillStyle = 'rgba(254, 252, 232, 0.92)';
+  ctx.beginPath();
+  for (let i = 0; i <= lobes * 2; i++) {
+    const ang = (i / (lobes * 2)) * Math.PI * 2;
+    const rad = i % 2 === 0 ? 72 + rand() * 34 : 44 + rand() * 18;
+    const x = Math.cos(ang) * rad;
+    const y = Math.sin(ang) * rad;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.quadraticCurveTo(Math.cos(ang - 0.14) * rad * 0.88, Math.sin(ang - 0.14) * rad * 0.88, x, y);
+  }
+  ctx.closePath();
+  ctx.fill();
+
+  for (let i = 0; i < 10; i++) {
+    const ang = rand() * Math.PI * 2;
+    const dist = 78 + rand() * 32;
+    ctx.fillStyle = 'rgba(254, 249, 195, 0.85)';
+    ctx.beginPath();
+    ctx.arc(Math.cos(ang) * dist, Math.sin(ang) * dist, 4 + rand() * 7, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Bright yolk center
+  const yGrad = ctx.createRadialGradient(-6, -6, 4, 0, 0, 38);
+  yGrad.addColorStop(0, '#fef08a');
+  yGrad.addColorStop(0.65, '#facc15');
+  yGrad.addColorStop(1, '#eab308');
+  ctx.fillStyle = yGrad;
+  ctx.beginPath();
+  ctx.arc((rand() - 0.5) * 14, (rand() - 0.5) * 14, 34, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+  ctx.beginPath();
+  ctx.ellipse(-10, -12, 9, 5, -0.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createWaterSplatTexture(seed = 1) {
+  const size = 256;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d');
+  const cx = size / 2;
+  const cy = size / 2;
+  let s = seed * 6553 + 19283;
+  const rand = () => {
+    s = (s * 9301 + 49297) % 233280;
+    return s / 233280;
+  };
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  const grad = ctx.createRadialGradient(0, 0, 10, 0, 0, 114);
+  grad.addColorStop(0, 'rgba(56, 189, 248, 0.72)');
+  grad.addColorStop(0.55, 'rgba(14, 165, 233, 0.62)');
+  grad.addColorStop(1, 'rgba(186, 230, 253, 0.35)');
+  ctx.fillStyle = grad;
+
+  const lobes = 16;
+  ctx.beginPath();
+  for (let i = 0; i <= lobes * 2; i++) {
+    const ang = (i / (lobes * 2)) * Math.PI * 2;
+    const rad = i % 2 === 0 ? 78 + rand() * 40 : 42 + rand() * 20;
+    const x = Math.cos(ang) * rad;
+    const y = Math.sin(ang) * rad;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.quadraticCurveTo(Math.cos(ang - 0.12) * rad * 0.85, Math.sin(ang - 0.12) * rad * 0.85, x, y);
+  }
+  ctx.closePath();
+  ctx.fill();
+
+  for (let i = 0; i < 22; i++) {
+    const ang = rand() * Math.PI * 2;
+    const dist = 72 + rand() * 46;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(125, 211, 252, 0.8)' : 'rgba(224, 242, 254, 0.78)';
+    ctx.beginPath();
+    ctx.ellipse(Math.cos(ang) * dist, Math.sin(ang) * dist, 7 + rand() * 7, 3.5 + rand() * 3, ang, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createWatermelonSplatTexture(seed = 1) {
+  const size = 256;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d');
+  const cx = size / 2;
+  const cy = size / 2;
+  let s = seed * 8191 + 42421;
+  const rand = () => {
+    s = (s * 9301 + 49297) % 233280;
+    return s / 233280;
+  };
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  const grad = ctx.createRadialGradient(0, 0, 12, 0, 0, 114);
+  grad.addColorStop(0, '#be123c');
+  grad.addColorStop(0.55, '#f43f5e');
+  grad.addColorStop(0.88, '#fb7185');
+  grad.addColorStop(1, 'rgba(244, 63, 94, 0.78)');
+  ctx.fillStyle = grad;
+
+  const lobes = 15;
+  ctx.beginPath();
+  for (let i = 0; i <= lobes * 2; i++) {
+    const ang = (i / (lobes * 2)) * Math.PI * 2;
+    const rad = i % 2 === 0 ? 74 + rand() * 42 : 42 + rand() * 20;
+    const x = Math.cos(ang) * rad;
+    const y = Math.sin(ang) * rad;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.quadraticCurveTo(Math.cos(ang - 0.14) * rad * 0.86, Math.sin(ang - 0.14) * rad * 0.86, x, y);
+  }
+  ctx.closePath();
+  ctx.fill();
+
+  // Green rind chunks
+  for (let i = 0; i < 8; i++) {
+    const ang = rand() * Math.PI * 2;
+    const dist = 62 + rand() * 42;
+    ctx.fillStyle = i % 2 === 0 ? '#16a34a' : '#15803d';
+    ctx.beginPath();
+    ctx.ellipse(Math.cos(ang) * dist, Math.sin(ang) * dist, 10 + rand() * 7, 5 + rand() * 4, ang, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Black watermelon seeds
+  ctx.fillStyle = '#0f172a';
+  for (let i = 0; i < 16; i++) {
+    const ang = rand() * Math.PI * 2;
+    const dist = 10 + rand() * 58;
+    ctx.beginPath();
+    ctx.ellipse(Math.cos(ang) * dist, Math.sin(ang) * dist, 5.2, 2.8, rand() * Math.PI, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createWatermelonRindTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 128;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#22c55e';
+  ctx.fillRect(0, 0, 256, 128);
+  ctx.fillStyle = '#14532d';
+  for (let i = 0; i < 8; i++) {
+    const x = i * 32;
+    ctx.beginPath();
+    ctx.moveTo(x + 4, 0);
+    for (let y = 0; y <= 128; y += 16) {
+      ctx.lineTo(x + 10 + Math.sin(y * 0.18 + i) * 5, y);
+    }
+    for (let y = 128; y >= 0; y -= 16) {
+      ctx.lineTo(x + 22 + Math.sin(y * 0.18 + i) * 5, y);
+    }
+    ctx.closePath();
+    ctx.fill();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 function getSharedAssets() {
   if (sharedAssets) return sharedAssets;
 
   const bodyGeo = new THREE.SphereGeometry(TOMATO_RADIUS, 16, 12);
   bodyGeo.scale(1.06, 0.84, 1.06);
+
+  const eggGeo = new THREE.SphereGeometry(0.044, 14, 11);
+  eggGeo.scale(0.92, 1.32, 0.92);
+
+  const balloonGeo = new THREE.SphereGeometry(0.076, 16, 12);
+  balloonGeo.scale(0.96, 1.12, 0.96);
+  const balloonKnotGeo = new THREE.ConeGeometry(0.022, 0.026, 7);
+
+  const watermelonGeo = new THREE.SphereGeometry(0.102, 18, 13);
+  watermelonGeo.scale(1.24, 0.96, 0.96);
 
   const gradientMap = getSharedToonGradientMap();
 
@@ -121,6 +428,25 @@ function getSharedAssets() {
     gradientMap,
     color: 0xe62020,
     emissive: 0x260404
+  });
+
+  const eggMat = makeToonMat({
+    gradientMap,
+    color: 0xfef3c7,
+    emissive: 0x29200e
+  });
+
+  const balloonMat = makeToonMat({
+    gradientMap,
+    color: 0x38bdf8,
+    emissive: 0x072c44
+  });
+
+  const watermelonTex = createWatermelonRindTexture();
+  const watermelonMat = makeToonMat({
+    gradientMap,
+    map: watermelonTex,
+    color: 0xffffff
   });
 
   const ripeGoldMat = makeToonMat({
@@ -136,6 +462,27 @@ function getSharedAssets() {
     opacity: 0.34,
     depthWrite: false
   });
+  const eggGhostMat = makeToonMat({
+    gradientMap,
+    color: 0xfef08a,
+    transparent: true,
+    opacity: 0.36,
+    depthWrite: false
+  });
+  const balloonGhostMat = makeToonMat({
+    gradientMap,
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.36,
+    depthWrite: false
+  });
+  const watermelonGhostMat = makeToonMat({
+    gradientMap,
+    color: 0x4ade80,
+    transparent: true,
+    opacity: 0.36,
+    depthWrite: false
+  });
 
   const calyxGeo = new THREE.ConeGeometry(0.026, 0.014, 5);
   calyxGeo.rotateX(Math.PI);
@@ -145,6 +492,12 @@ function getSharedAssets() {
 
   const splatGeo = new THREE.PlaneGeometry(1, 1);
   const splatTextures = [createSplatTexture(1), createSplatTexture(7), createSplatTexture(19)];
+  const splatTexturesByType = {
+    tomato: splatTextures,
+    egg: [createEggSplatTexture(2), createEggSplatTexture(11)],
+    balloon: [createWaterSplatTexture(3), createWaterSplatTexture(13)],
+    watermelon: [createWatermelonSplatTexture(5), createWatermelonSplatTexture(17)]
+  };
 
   const dropletGeo = new THREE.SphereGeometry(0.042, 6, 5);
   const seedGeo = new THREE.BoxGeometry(0.028, 0.015, 0.045);
@@ -153,14 +506,25 @@ function getSharedAssets() {
 
   sharedAssets = {
     bodyGeo,
+    eggGeo,
+    balloonGeo,
+    balloonKnotGeo,
+    watermelonGeo,
     bodyMat,
+    eggMat,
+    balloonMat,
+    watermelonMat,
     ripeGoldMat,
     ghostMat,
+    eggGhostMat,
+    balloonGhostMat,
+    watermelonGhostMat,
     calyxGeo,
     calyxMat,
     stemGeo,
     splatGeo,
     splatTextures,
+    splatTexturesByType,
     dropletGeo,
     seedGeo,
     trailGeo,
@@ -169,9 +533,37 @@ function getSharedAssets() {
   return sharedAssets;
 }
 
-export function createTomatoMesh({ ghost = false, scale = 1.0 } = {}) {
+export function createProjectileMesh(type = 'tomato', { ghost = false, scale = 1.0 } = {}) {
   const a = getSharedAssets();
   const group = new THREE.Group();
+
+  if (type === 'egg') {
+    const egg = new THREE.Mesh(a.eggGeo, ghost ? a.eggGhostMat : a.eggMat);
+    group.add(egg);
+    group.scale.setScalar(scale);
+    return group;
+  }
+
+  if (type === 'balloon') {
+    const mat = ghost ? a.balloonGhostMat : a.balloonMat;
+    const body = new THREE.Mesh(a.balloonGeo, mat);
+    group.add(body);
+    if (!ghost) {
+      const knot = new THREE.Mesh(a.balloonKnotGeo, mat);
+      knot.position.y = 0.088;
+      knot.rotation.x = Math.PI;
+      group.add(knot);
+    }
+    group.scale.setScalar(scale);
+    return group;
+  }
+
+  if (type === 'watermelon') {
+    const melon = new THREE.Mesh(a.watermelonGeo, ghost ? a.watermelonGhostMat : a.watermelonMat);
+    group.add(melon);
+    group.scale.setScalar(scale);
+    return group;
+  }
 
   const body = new THREE.Mesh(a.bodyGeo, ghost ? a.ghostMat : a.bodyMat);
   group.add(body);
@@ -205,7 +597,11 @@ export function createTomatoMesh({ ghost = false, scale = 1.0 } = {}) {
   return group;
 }
 
-// Wooden crate of tomatoes for visual flair on the balcony / bridge in VR
+export function createTomatoMesh({ ghost = false, scale = 1.0 } = {}) {
+  return createProjectileMesh('tomato', { ghost, scale });
+}
+
+// Wooden crate of projectiles for visual flair on the balcony / bridge in VR
 export function createTomatoCrateProp() {
   const group = new THREE.Group();
   const gradientMap = getSharedToonGradientMap();
@@ -233,6 +629,7 @@ export function createTomatoCrateProp() {
   }
 
   // Pile of ripe tomatoes inside the crate
+  const tomatoPile = new THREE.Group();
   const coords = [
     [-0.13, 0.09, -0.07],
     [0.0, 0.09, -0.08],
@@ -246,11 +643,38 @@ export function createTomatoCrateProp() {
   ];
   for (let i = 0; i < coords.length; i++) {
     const [x, y, z] = coords[i];
-    const t = createTomatoMesh({ scale: 0.92 + (i % 3) * 0.06 });
+    const t = createProjectileMesh('tomato', { scale: 0.92 + (i % 3) * 0.06 });
     t.position.set(x, y, z);
     t.rotation.set(i * 0.4, i * 1.1, i * 0.25);
-    group.add(t);
+    tomatoPile.add(t);
   }
+  group.add(tomatoPile);
+
+  // Mixed arsenal pile (tomatoes, eggs, water balloons, and a watermelon)
+  const mixedPile = new THREE.Group();
+  mixedPile.visible = false;
+  const mixedSpecs = [
+    { type: 'watermelon', pos: [-0.09, 0.14, 0.0], rot: [0.1, 0.4, 0.2], scale: 0.95 },
+    { type: 'balloon', pos: [0.11, 0.11, -0.06], rot: [0.2, 0.8, 0.1], scale: 0.95 },
+    { type: 'balloon', pos: [0.12, 0.11, 0.06], rot: [-0.2, 0.3, 0.2], scale: 0.9 },
+    { type: 'tomato', pos: [0.02, 0.09, 0.08], rot: [0.3, 1.1, 0.2], scale: 0.95 },
+    { type: 'tomato', pos: [0.04, 0.18, -0.01], rot: [0.4, 0.5, 0.1], scale: 0.95 },
+    { type: 'egg', pos: [-0.14, 0.09, 0.09], rot: [0.6, 0.2, 0.8], scale: 1.0 },
+    { type: 'egg', pos: [0.15, 0.18, 0.01], rot: [0.3, 0.9, 0.4], scale: 1.0 }
+  ];
+  for (const spec of mixedSpecs) {
+    const item = createProjectileMesh(spec.type, { scale: spec.scale });
+    item.position.set(...spec.pos);
+    item.rotation.set(...spec.rot);
+    mixedPile.add(item);
+  }
+  group.add(mixedPile);
+
+  group.userData.setArsenal = (arsenal) => {
+    const isMixed = arsenal === 'mixed';
+    tomatoPile.visible = !isMixed;
+    mixedPile.visible = isMixed;
+  };
 
   return group;
 }
@@ -667,24 +1091,28 @@ export class TomatoSystem {
     this.hideArcPreview();
   }
 
-  showArcPreview(origin, velocity, floorY = -4.6) {
+  showArcPreview(origin, velocity, floorY = -4.6, projectileType = 'tomato', force01 = 0.5) {
     this.arcGroup.visible = true;
+    const spec = PROJECTILES[projectileType] || PROJECTILES.tomato;
     const p = _vA.copy(origin);
-    const v = _vB.copy(velocity);
+    const launchScale = computeLaunchSpeedScale(projectileType, force01);
+    const v = _vB.copy(velocity).multiplyScalar(launchScale);
     const stepDt = 0.085;
+    const dragK = spec.dragAreaFactor ?? AIR_DRAG;
 
     for (let i = 0; i < this.arcDots.length; i++) {
       const subSteps = 2;
       const subDt = stepDt / subSteps;
       for (let k = 0; k < subSteps; k++) {
         const spd = v.length();
-        v.x -= AIR_DRAG * spd * v.x * subDt;
-        v.y -= (GRAVITY + AIR_DRAG * spd * v.y) * subDt;
-        v.z -= AIR_DRAG * spd * v.z * subDt;
+        v.x -= dragK * spd * v.x * subDt;
+        v.y -= (GRAVITY + dragK * spd * v.y) * subDt;
+        v.z -= dragK * spd * v.z * subDt;
         p.addScaledVector(v, subDt);
       }
       const dot = this.arcDots[i];
       dot.position.copy(p);
+      dot.material.color.setHex(i < 10 ? spec.trailColor : 0xfacc15);
       dot.visible = p.y >= floorY - 0.15;
     }
   }
@@ -699,20 +1127,31 @@ export class TomatoSystem {
       this.group.remove(oldest.mesh);
     }
 
-    const scale = 0.95 + Math.random() * 0.22;
-    const mesh = createTomatoMesh({ scale });
+    const projectileType = PROJECTILES[meta.projectileType] ? meta.projectileType : 'tomato';
+    const spec = PROJECTILES[projectileType];
+    const scale = 0.95 + Math.random() * 0.18;
+    const mesh = createProjectileMesh(projectileType, { scale });
     mesh.position.copy(origin);
     this.group.add(mesh);
 
-    const launchSpeed = velocity.length();
-    const force01 = meta.force01 ?? THREE.MathUtils.clamp((launchSpeed - 3) / 17, 0, 1);
+    const isSelfToss = Boolean(meta.isSelfToss);
+    const vel = velocity.clone();
+    const rawForce = meta.force01 ?? THREE.MathUtils.clamp((velocity.length() - 3) / 18, 0, 1);
+    if (!isSelfToss) {
+      vel.multiplyScalar(computeLaunchSpeedScale(projectileType, rawForce));
+    }
+
+    const launchSpeed = vel.length();
+    const force01 = rawForce;
 
     const item = {
       mesh,
+      projectileType,
+      spec,
       prevPos: origin.clone(),
       pos: origin.clone(),
       launchPos: origin.clone(),
-      vel: velocity.clone(),
+      vel,
       angVel: (angularVelocity || new THREE.Vector3(6, 2, -4)).clone(),
       launchSpeed,
       force01,
@@ -721,7 +1160,7 @@ export class TomatoSystem {
       batted: false,
       sweetSpot: false,
       batCooldown: 0,
-      isSelfToss: Boolean(meta.isSelfToss),
+      isSelfToss,
       meta
     };
     this.flying.push(item);
@@ -743,18 +1182,20 @@ export class TomatoSystem {
 
     // Spray a crisp mist of juice droplets right off the bat barrel!
     const dir = exitVelocity.clone().normalize();
-    this.spawnSplatBurst(tomato.pos, dir, 0.25 + hitForce01 * 0.45);
+    this.spawnSplatBurst(tomato.pos, dir, 0.25 + hitForce01 * 0.45, tomato.projectileType);
     return true;
   }
 
-  spawnSplatBurst(worldPos, normal, intensity01 = 0.6) {
+  spawnSplatBurst(worldPos, normal, intensity01 = 0.6, projectileType = 'tomato') {
     const a = getSharedAssets();
-    const count = Math.round(14 + intensity01 * 16);
+    const spec = PROJECTILES[projectileType] || PROJECTILES.tomato;
+    const count = Math.round((14 + intensity01 * 16) * (projectileType === 'watermelon' ? 1.35 : 1));
     const n = (normal || new THREE.Vector3(0, 1, 0)).clone().normalize();
+    const palette = spec.burstColors;
 
     for (let i = 0; i < count; i++) {
-      const isSeed = i % 5 === 0;
-      const color = isSeed ? 0xfde68a : i % 3 === 0 ? 0x991b1b : 0xef4444;
+      const isSeed = i % 5 === 0 && (projectileType === 'tomato' || projectileType === 'watermelon');
+      const color = isSeed && projectileType === 'tomato' ? palette[2] : palette[i % palette.length];
       const mat = new THREE.MeshBasicMaterial({
         color,
         transparent: true,
@@ -762,10 +1203,12 @@ export class TomatoSystem {
       });
       const mesh = new THREE.Mesh(isSeed ? a.seedGeo : a.dropletGeo, mat);
       mesh.position.copy(worldPos).addScaledVector(n, 0.04);
-      const sc = isSeed ? 0.9 + Math.random() * 0.7 : 0.6 + Math.random() * (1.2 + intensity01 * 0.7);
+      const sc = isSeed
+        ? 0.9 + Math.random() * 0.7
+        : (0.6 + Math.random() * (1.2 + intensity01 * 0.7)) * (projectileType === 'balloon' ? 1.25 : 1);
       mesh.scale.setScalar(sc);
 
-      const spread = 2.2 + intensity01 * 4.2;
+      const spread = (2.2 + intensity01 * 4.2) * (projectileType === 'balloon' || projectileType === 'watermelon' ? 1.2 : 1);
       const vel = new THREE.Vector3(
         (Math.random() - 0.5) * spread * 2 + n.x * (1.5 + Math.random() * 3.5),
         1.2 + Math.random() * (3.2 + intensity01 * 2.8) + n.y * 1.5,
@@ -781,10 +1224,12 @@ export class TomatoSystem {
     }
   }
 
-  attachCarSplat(vehicle, localHitPoint, localNormal, intensity01 = 0.6) {
+  attachCarSplat(vehicle, localHitPoint, localNormal, intensity01 = 0.6, projectileType = 'tomato') {
     const a = getSharedAssets();
-    const tex = a.splatTextures[Math.floor(Math.random() * a.splatTextures.length)];
-    const size = 0.65 + intensity01 * 0.42;
+    const spec = PROJECTILES[projectileType] || PROJECTILES.tomato;
+    const pool = a.splatTexturesByType[projectileType] || a.splatTextures;
+    const tex = pool[Math.floor(Math.random() * pool.length)];
+    const size = (0.65 + intensity01 * 0.42) * spec.splatScale;
 
     const mat = new THREE.MeshBasicMaterial({
       map: tex,
@@ -821,13 +1266,13 @@ export class TomatoSystem {
     const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
     const spin = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.random() * Math.PI * 2);
     decal.quaternion.copy(quat).multiply(spin);
-    vehicle.mesh.group.add(decal);
+    (vehicle.mesh.bodyGroup || vehicle.mesh.group).add(decal);
 
     if (!vehicle.splatMats) vehicle.splatMats = [];
     vehicle.splatMats.push(mat);
   }
 
-  addGroundSplat(worldPos, intensity01 = 0.5) {
+  addGroundSplat(worldPos, intensity01 = 0.5, projectileType = 'tomato') {
     if (this.groundSplats.length >= MAX_GROUND_SPLATS) {
       const old = this.groundSplats.shift();
       this.group.remove(old.mesh);
@@ -835,7 +1280,9 @@ export class TomatoSystem {
     }
 
     const a = getSharedAssets();
-    const tex = a.splatTextures[Math.floor(Math.random() * a.splatTextures.length)];
+    const spec = PROJECTILES[projectileType] || PROJECTILES.tomato;
+    const pool = a.splatTexturesByType[projectileType] || a.splatTextures;
+    const tex = pool[Math.floor(Math.random() * pool.length)];
     const mat = new THREE.MeshBasicMaterial({
       map: tex,
       transparent: true,
@@ -845,7 +1292,7 @@ export class TomatoSystem {
       polygonOffsetFactor: -2
     });
     const mesh = new THREE.Mesh(a.splatGeo, mat);
-    const size = 0.62 + intensity01 * 0.45;
+    const size = (0.62 + intensity01 * 0.45) * spec.splatScale;
     mesh.scale.setScalar(size);
     mesh.position.set(worldPos.x, worldPos.y + 0.03, worldPos.z);
     mesh.rotation.x = -Math.PI / 2;
@@ -855,15 +1302,16 @@ export class TomatoSystem {
     this.groundSplats.push({ mesh, life: 13.0, maxLife: 13.0 });
   }
 
-  _spawnTrailDot(pos, force01) {
+  _spawnTrailDot(pos, force01, projectileType = 'tomato') {
     if (this.trails.length >= MAX_TRAIL_DOTS) {
       const old = this.trails.shift();
       this.group.remove(old.mesh);
       old.mesh.material.dispose();
     }
     const a = getSharedAssets();
+    const spec = PROJECTILES[projectileType] || PROJECTILES.tomato;
     const mat = new THREE.MeshBasicMaterial({
-      color: force01 > 0.72 ? 0xfacc15 : 0xff6b6b,
+      color: force01 > 0.72 ? 0xfacc15 : spec.trailColor,
       transparent: true,
       opacity: 0.55,
       depthWrite: false
@@ -876,7 +1324,7 @@ export class TomatoSystem {
   }
 
   /**
-   * Steps all flying tomatoes, trails, droplets, and splats.
+   * Steps all flying projectiles, trails, droplets, and splats.
    * Supports both 3D virtual vehicles (`vehicles`) and Camera XR markers (`sphereTargets`).
    */
   update(dt, {
@@ -889,19 +1337,20 @@ export class TomatoSystem {
     onSphereHit = null,
     onGroundHit = null
   } = {}) {
-    // 1. Update flying tomatoes with gravity + air drag + swept collision
+    // 1. Update flying projectiles with gravity + air drag + swept collision
     for (let i = this.flying.length - 1; i >= 0; i--) {
       const t = this.flying[i];
+      const spec = t.spec || PROJECTILES.tomato;
       t.age += dt;
       if (t.batCooldown > 0) t.batCooldown = Math.max(0, t.batCooldown - dt);
       t.prevPos.copy(t.pos);
 
-      // Gentle self-toss hang-time before being batted makes batting tomatoes super fun & readable!
+      // Gentle self-toss hang-time before being batted makes batting super fun & readable!
       const gEff = t.isSelfToss && !t.batted && t.age < 1.15 ? GRAVITY * 0.74 : GRAVITY;
 
-      // Semi-implicit Euler with quadratic aerodynamic drag
+      // Semi-implicit Euler with real aerodynamic quadratic drag per projectile
       const speed = t.vel.length();
-      const dragFactor = AIR_DRAG * speed;
+      const dragFactor = (spec.dragAreaFactor ?? AIR_DRAG) * speed;
       t.vel.x -= dragFactor * t.vel.x * dt;
       t.vel.y -= (gEff + dragFactor * t.vel.y) * dt;
       t.vel.z -= dragFactor * t.vel.z * dt;
@@ -917,7 +1366,7 @@ export class TomatoSystem {
       t.trailAcc += dt;
       if (t.trailAcc >= 0.024 && speed > 2.2) {
         t.trailAcc = 0;
-        this._spawnTrailDot(t.pos, t.force01);
+        this._spawnTrailDot(t.pos, t.force01, t.projectileType);
       }
 
       let hitHandled = false;
@@ -936,8 +1385,8 @@ export class TomatoSystem {
           const localP1 = _vB.copy(t.pos).sub(vPos).applyQuaternion(_qInv);
 
           const vb = getVisualBounds(v.spec);
-          // Slightly forgiving hit margin (0.28m) so fast moving cars feel awesome to hit!
-          const pad = 0.28;
+          // Slightly forgiving hit margin (0.28m + projectile splash bonus) so fast moving cars feel awesome to hit!
+          const pad = 0.28 + spec.hitPadBonus;
           const res = intersectSegmentAABB(
             localP0,
             localP1,
@@ -971,22 +1420,26 @@ export class TomatoSystem {
           const travelDist = t.launchPos.distanceTo(bestHit.worldHit);
           const isRoofDrop = bestHit.localNormal.y > 0.7 && t.vel.y < -6.5 && Math.hypot(t.vel.x, t.vel.z) < 7.5;
 
-          this.attachCarSplat(bestHit.vehicle, bestHit.localHit, bestHit.localNormal, intensity01);
-          this.spawnSplatBurst(bestHit.worldHit, bestHit.worldNormal, intensity01);
+          this.attachCarSplat(bestHit.vehicle, bestHit.localHit, bestHit.localNormal, intensity01, t.projectileType);
+          this.spawnSplatBurst(bestHit.worldHit, bestHit.worldNormal, intensity01, t.projectileType);
 
           onVehicleHit?.({
             vehicle: bestHit.vehicle,
             vehicleIndex: bestHit.vehicleIndex,
+            localHit: bestHit.localHit,
+            localNormal: bestHit.localNormal,
             worldPos: bestHit.worldHit,
             worldNormal: bestHit.worldNormal,
             impactSpeed,
+            momentum: spec.massKg * impactSpeed,
             launchSpeed: t.launchSpeed,
             force01: t.force01,
             intensity01,
             travelDist,
             isRoofDrop,
             batted: t.batted,
-            sweetSpot: t.sweetSpot
+            sweetSpot: t.sweetSpot,
+            projectileType: t.projectileType
           });
 
           this.group.remove(t.mesh);
@@ -999,7 +1452,7 @@ export class TomatoSystem {
       if (!hitHandled && sphereTargets.length > 0) {
         let bestS = null;
         for (const st of sphereTargets) {
-          const hitT = intersectSegmentSphere(t.prevPos, t.pos, st.center, st.radius + 0.35);
+          const hitT = intersectSegmentSphere(t.prevPos, t.pos, st.center, st.radius + 0.35 + spec.hitPadBonus);
           if (hitT !== null && (!bestS || hitT < bestS.t)) {
             bestS = { t: hitT, target: st };
           }
@@ -1009,7 +1462,7 @@ export class TomatoSystem {
           const worldNormal = worldHit.clone().sub(bestS.target.center).normalize();
           const impactSpeed = t.vel.length();
           const intensity01 = THREE.MathUtils.clamp((impactSpeed - 4) / 18, 0.3, 1);
-          this.spawnSplatBurst(worldHit, worldNormal, intensity01);
+          this.spawnSplatBurst(worldHit, worldNormal, intensity01, t.projectileType);
           onSphereHit?.({
             target: bestS.target,
             worldPos: worldHit,
@@ -1019,7 +1472,8 @@ export class TomatoSystem {
             intensity01,
             travelDist: t.launchPos.distanceTo(worldHit),
             batted: t.batted,
-            sweetSpot: t.sweetSpot
+            sweetSpot: t.sweetSpot,
+            projectileType: t.projectileType
           });
           this.group.remove(t.mesh);
           this.flying.splice(i, 1);
@@ -1036,8 +1490,8 @@ export class TomatoSystem {
           if (hitT !== null) {
             const worldHit = t.prevPos.clone().lerp(t.pos, hitT);
             const normal = worldHit.clone().sub(center).normalize();
-            this.spawnSplatBurst(worldHit, normal, 0.5);
-            onPedestrianHit?.({ pedestrian: p, worldPos: worldHit });
+            this.spawnSplatBurst(worldHit, normal, 0.5, t.projectileType);
+            onPedestrianHit?.({ pedestrian: p, worldPos: worldHit, projectileType: t.projectileType });
             this.group.remove(t.mesh);
             this.flying.splice(i, 1);
             hitHandled = true;
@@ -1047,7 +1501,7 @@ export class TomatoSystem {
       }
 
       // D. Check street / asphalt / ground collision
-      if (!hitHandled && t.pos.y <= groundY + TOMATO_RADIUS) {
+      if (!hitHandled && t.pos.y <= groundY + spec.radius) {
         const dy = t.pos.y - t.prevPos.y;
         const frac = Math.abs(dy) > 1e-5 ? THREE.MathUtils.clamp((groundY - t.prevPos.y) / dy, 0, 1) : 1;
         const hitPos = t.prevPos.clone().lerp(t.pos, frac);
@@ -1055,9 +1509,9 @@ export class TomatoSystem {
 
         const impactSpeed = t.vel.length();
         const intensity01 = THREE.MathUtils.clamp((impactSpeed - 3) / 18, 0.2, 1);
-        this.addGroundSplat(hitPos, intensity01);
-        this.spawnSplatBurst(hitPos, new THREE.Vector3(0, 1, 0), intensity01 * 0.85);
-        onGroundHit?.({ worldPos: hitPos, impactSpeed, intensity01 });
+        this.addGroundSplat(hitPos, intensity01, t.projectileType);
+        this.spawnSplatBurst(hitPos, new THREE.Vector3(0, 1, 0), intensity01 * 0.85, t.projectileType);
+        onGroundHit?.({ worldPos: hitPos, impactSpeed, intensity01, projectileType: t.projectileType });
 
         this.group.remove(t.mesh);
         this.flying.splice(i, 1);

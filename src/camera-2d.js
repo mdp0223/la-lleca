@@ -1,4 +1,5 @@
-import { MODES } from './game.js';
+import { MODES, normalizeModeId, resolveMatchOptions } from './game.js';
+import { PROJECTILES, pickProjectileType } from './tomatoes.js';
 import { sound } from './audio.js';
 import { CarTracker } from './vision.js';
 import { createLightMonitor, getLaLlecaAdvice } from './light-advisor.js';
@@ -28,7 +29,10 @@ export class Camera2DGame {
     this.videoEl = null;
     this.tracker = new CarTracker({ maxDist: 0.13, ttlMs: 850 });
 
-    this.mode = 'combined';
+    this.mode = 'classic';
+    this.options = { ...MODES.classic.defaults };
+    this.hasLives = true;
+    this.nextProjectile = 'tomato';
     this.score = 0;
     this.combo = 0;
     this.lives = 3;
@@ -50,8 +54,6 @@ export class Camera2DGame {
     this.puffs = [];
     this.tomatoes2D = [];
     this.splats2D = [];
-    this.pigeons2D = [];
-    this.pigeonSpawn2D = 1.2;
     this.batSwing2D = null;
     this.throwDrag = null;
 
@@ -72,7 +74,8 @@ export class Camera2DGame {
       <div class="cam2d-top">
         <div class="cam2d-group">
           <button id="cam2d-menu" class="mini-btn" type="button">← Menú</button>
-          <span id="cam2d-mode" class="pill accent">Rondas Combinadas</span>
+          <span id="cam2d-mode" class="pill accent">Clásico</span>
+          <span id="cam2d-next-item" class="pill">🍅 Tomate</span>
           <span id="cam2d-score" class="score">0 pts</span>
           <span id="cam2d-combo" class="combo"></span>
         </div>
@@ -101,19 +104,19 @@ export class Camera2DGame {
       </div>
 
       <div class="cam2d-right-controls">
-        <button id="cam2d-fire" class="cam2d-fire-btn" type="button" hidden>🎯<br>DISPARAR</button>
+        <button id="cam2d-fire" class="cam2d-fire-btn" type="button" hidden>🍅<br>ARROJAR</button>
         <button id="cam2d-toss" class="cam2d-action-btn toss-btn" type="button" hidden>🍅 Elevar</button>
         <button id="cam2d-zoom" class="cam2d-action-btn" type="button">🔭 Mira ×1</button>
         <button id="cam2d-crouch" class="cam2d-action-btn" type="button">🛡️ Agacharse</button>
       </div>
 
       <div class="cam2d-bottom">
-        <button class="d-mode-btn" data-mode="red-only" type="button">🎯 Rojos</button>
-        <button class="d-mode-btn" data-mode="police-stealth" type="button">🚔 Policía</button>
-        <button class="d-mode-btn" data-mode="chaos" type="button">💥 Caos</button>
-        <button class="d-mode-btn" data-mode="combined" type="button">🔥 Rondas</button>
-        <button class="d-mode-btn" data-mode="tomatoes" type="button">🍅 Tomates</button>
-        <button class="d-mode-btn" data-mode="baseball" type="button">⚾ Bate</button>
+        <button class="d-mode-btn" data-mode="classic" type="button">1 · 🍅 Clásico</button>
+        <button class="d-mode-btn" data-mode="chaos" type="button">2 · 💥 Caos</button>
+        <button class="d-mode-btn" data-mode="red-only" type="button">3 · 🎯 Rojos</button>
+        <button class="d-mode-btn" data-mode="baseball" type="button">4 · ⚾ Bate</button>
+        <button id="cam2d-toggle-police" class="opt-toggle-btn" type="button">🚔 Policía: SÍ</button>
+        <button id="cam2d-toggle-arsenal" class="opt-toggle-btn" type="button">🍅 Solo Tomates</button>
       </div>
     `;
 
@@ -122,6 +125,7 @@ export class Camera2DGame {
     this.ctx = this.canvas.getContext('2d');
 
     this.elMode = this.rootEl.querySelector('#cam2d-mode');
+    this.elNextItem = this.rootEl.querySelector('#cam2d-next-item');
     this.elScore = this.rootEl.querySelector('#cam2d-score');
     this.elCombo = this.rootEl.querySelector('#cam2d-combo');
     this.elAi = this.rootEl.querySelector('#cam2d-ai');
@@ -140,6 +144,8 @@ export class Camera2DGame {
     this.btnToss = this.rootEl.querySelector('#cam2d-toss');
     this.btnCrouch = this.rootEl.querySelector('#cam2d-crouch');
     this.btnGoXR = this.rootEl.querySelector('#cam2d-go-xr');
+    this.btnTogglePolice = this.rootEl.querySelector('#cam2d-toggle-police');
+    this.btnToggleArsenal = this.rootEl.querySelector('#cam2d-toggle-arsenal');
   }
 
   _bindEvents() {
@@ -157,8 +163,10 @@ export class Camera2DGame {
       this.onPickVideoFile?.();
     });
     this.btnGoXR.addEventListener('click', () => {
+      const mode = this.mode;
+      const options = { ...this.options };
       this.stop();
-      this.onSwitchXR?.(this.mode);
+      this.onSwitchXR?.(mode, options);
     });
     this.elLightBtn.addEventListener('click', () => {
       if (!this.lightReport) return;
@@ -170,14 +178,16 @@ export class Camera2DGame {
       }
     });
     this.btnLightVR.addEventListener('click', () => {
+      const mode = this.mode;
+      const options = { ...this.options };
       this.stop();
-      if (this.vrSupported) this.onSwitchVR?.(this.mode);
-      else this.onSwitchDesktop?.(this.mode);
+      if (this.vrSupported) this.onSwitchVR?.(mode, options);
+      else this.onSwitchDesktop?.(mode, options);
     });
     this.btnLightChaos.addEventListener('click', () => {
       this.elLightTip.hidden = true;
       this.dismissedLightLevel = this.lightReport?.level || null;
-      this.resetMatch('chaos');
+      this.resetMatch('chaos', MODES.chaos.defaults);
     });
     this.btnLightClose.addEventListener('click', () => {
       this.elLightTip.hidden = true;
@@ -185,7 +195,17 @@ export class Camera2DGame {
     });
 
     this.rootEl.querySelectorAll('.d-mode-btn').forEach((btn) => {
-      btn.addEventListener('click', () => this.resetMatch(btn.dataset.mode));
+      btn.addEventListener('click', () => {
+        const nextMode = normalizeModeId(btn.dataset.mode);
+        this.resetMatch(nextMode, MODES[nextMode].defaults);
+      });
+    });
+
+    this.btnTogglePolice.addEventListener('click', () => {
+      this.setOptions({ police: !this.options.police });
+    });
+    this.btnToggleArsenal.addEventListener('click', () => {
+      this.setOptions({ arsenal: this.options.arsenal === 'mixed' ? 'tomatoes' : 'mixed' });
     });
 
     this.btnZoom.addEventListener('click', () => {
@@ -197,10 +217,8 @@ export class Camera2DGame {
       if (!this.active || this.gameOver) return;
       if (this.mode === 'baseball') {
         this._swing2DBat(this.canvas.width / 2, this.canvas.height / 2, 0.78);
-      } else if (this.mode === 'tomatoes') {
-        this._throw2DTomato(this.canvas.width / 2, this.canvas.height / 2, 0.72);
       } else {
-        this._shootAtCanvasPoint(this.canvas.width / 2, this.canvas.height / 2);
+        this._throw2DTomato(this.canvas.width / 2, this.canvas.height / 2, 0.72);
       }
     });
 
@@ -221,12 +239,8 @@ export class Camera2DGame {
       const dpr = this.canvas.width / Math.max(1, this.canvas.clientWidth);
       const px = e.offsetX * dpr;
       const py = e.offsetY * dpr;
-      if (this.mode === 'tomatoes' || this.mode === 'baseball') {
-        this.throwDrag = { id: e.pointerId, sx: px, sy: py, t0: performance.now() };
-        if (this.mode === 'tomatoes') sound.playTomatoGrab();
-        return;
-      }
-      this._shootAtCanvasPoint(px, py);
+      this.throwDrag = { id: e.pointerId, sx: px, sy: py, t0: performance.now() };
+      if (this.mode !== 'baseball') sound.playTomatoGrab();
     });
 
     this.canvas.addEventListener('pointerup', (e) => {
@@ -241,14 +255,14 @@ export class Camera2DGame {
       const dist = Math.hypot(ex - drag.sx, ey - drag.sy);
       let targetX = ex;
       let targetY = ey;
-      let force01 = 0.58;
+      let force01 = 0.62;
       if (dist > 36 * dpr) {
         const swipeSpeed = dist / (dtSec * Math.max(1, this.canvas.height));
-        force01 = Math.max(0.32, Math.min(1, swipeSpeed * 0.78));
+        force01 = Math.max(0.35, Math.min(1, swipeSpeed * 0.78));
         targetX = Math.max(20, Math.min(this.canvas.width - 20, ex + (ex - drag.sx) * 0.35));
         targetY = Math.max(20, Math.min(this.canvas.height - 20, ey + (ey - drag.sy) * 0.35));
       } else {
-        force01 = Math.max(0.28, Math.min(1, 0.32 + dtSec * 0.95));
+        force01 = Math.max(0.45, Math.min(1, 0.48 + dtSec * 0.85));
       }
       if (this.mode === 'baseball') {
         this._swing2DBat(targetX, targetY, force01);
@@ -277,12 +291,12 @@ export class Camera2DGame {
         }
       }
       if (e.code === 'KeyF' && this.mode === 'baseball' && !e.repeat) this._pop2DTomato();
-      if (e.key === '1') this.resetMatch('red-only');
-      if (e.key === '2') this.resetMatch('police-stealth');
-      if (e.key === '3') this.resetMatch('chaos');
-      if (e.key === '4') this.resetMatch('combined');
-      if (e.key === '5') this.resetMatch('tomatoes');
-      if (e.key === '6') this.resetMatch('baseball');
+      if (e.key === '1') this.resetMatch('classic', MODES.classic.defaults);
+      if (e.key === '2') this.resetMatch('chaos', MODES.chaos.defaults);
+      if (e.key === '3') this.resetMatch('red-only', MODES['red-only'].defaults);
+      if (e.key === '4') this.resetMatch('baseball', MODES.baseball.defaults);
+      if (e.key === 'p' || e.key === 'P') this.setOptions({ police: !this.options.police });
+      if (e.key === 't' || e.key === 'T') this.setOptions({ arsenal: this.options.arsenal === 'mixed' ? 'tomatoes' : 'mixed' });
       if (e.key === 'r' || e.key === 'R') this.resetMatch(this.mode);
       if (e.key === 'z' || e.key === 'Z') {
         this.setZoom(ZOOM_STEPS[(ZOOM_STEPS.indexOf(this.zoom) + 1) % ZOOM_STEPS.length]);
@@ -351,6 +365,7 @@ export class Camera2DGame {
   }
 
   _syncCrouchBtn() {
+    this.btnCrouch.hidden = !this.options.police;
     this.btnCrouch.textContent = this.crouched ? '🛡️ AGACHADO' : '🛡️ Agacharse';
     this.btnCrouch.classList.toggle('ok', this.crouched);
   }
@@ -361,7 +376,7 @@ export class Camera2DGame {
     this.elBanner.textContent = text;
   }
 
-  start({ vision, stream = null, fileUrl = null, mode = 'combined' }) {
+  start({ vision, stream = null, fileUrl = null, mode = 'classic', options = null }) {
     this.vision = vision;
     this.active = true;
     this.rootEl.classList.remove('hidden');
@@ -375,7 +390,8 @@ export class Camera2DGame {
     this.elLightBtn.className = 'pill light-pill';
     this.setVideoSource({ stream, fileUrl });
     this.setZoom(1);
-    this.resetMatch(mode);
+    const safeMode = normalizeModeId(mode);
+    this.resetMatch(safeMode, options || MODES[safeMode].defaults);
     this.lastTime = performance.now();
     this._loop();
   }
@@ -390,41 +406,82 @@ export class Camera2DGame {
     this.puffs.length = 0;
     this.tomatoes2D.length = 0;
     this.splats2D.length = 0;
-    this.pigeons2D.length = 0;
     this.batSwing2D = null;
     this.throwDrag = null;
   }
 
-  resetMatch(modeId = this.mode) {
-    if (MODES[modeId]) this.mode = modeId;
+  setOptions(partial = {}) {
+    const prevArsenal = this.options.arsenal;
+    this.options = resolveMatchOptions(this.mode, { ...this.options, ...partial });
+    this.hasLives = this.mode === 'red-only' || this.options.police;
+
+    if (!this.options.police) {
+      this.policeDanger = 0;
+      this.virtualPatrolActive = 0;
+      this.virtualPatrolResolved = true;
+      this.crouched = false;
+    }
+
+    if (!this.hasLives) {
+      this.lives = 99;
+    } else if (this.lives > 3) {
+      this.lives = 3;
+    }
+
+    if (this.options.arsenal !== prevArsenal || !PROJECTILES[this.nextProjectile]) {
+      this.nextProjectile = pickProjectileType(this.options.arsenal);
+    }
+
+    const parts = [
+      this.options.police ? '🚔 Con Policía' : '🕊️ Sin Policía',
+      this.options.arsenal === 'mixed' ? '🎒 Variado' : '🍅 Solo Tomates'
+    ];
+    this.setBanner(`Opciones: ${parts.join(' · ')}`, 2.6);
+    this._syncCrouchBtn();
+    this._syncHUD();
+  }
+
+  consumeNextProjectile() {
+    const current = PROJECTILES[this.nextProjectile] ? this.nextProjectile : 'tomato';
+    if (this.options.arsenal === 'mixed') {
+      this.nextProjectile = pickProjectileType('mixed', current);
+    } else {
+      this.nextProjectile = 'tomato';
+    }
+    return current;
+  }
+
+  resetMatch(modeId = this.mode, options = null) {
+    const safeMode = normalizeModeId(modeId);
+    this.mode = safeMode;
+    this.options = options
+      ? resolveMatchOptions(safeMode, options)
+      : resolveMatchOptions(safeMode, this.options);
+
     this.score = 0;
     this.combo = 0;
-    this.lives = 3;
+    this.hasLives = this.mode === 'red-only' || this.options.police;
+    this.lives = this.hasLives ? 3 : 99;
     this.round = 1;
     this.targetsInRound = 0;
     this.gameOver = false;
     this.crouched = false;
     this.policeDanger = 0;
+    this.nextProjectile = pickProjectileType(this.options.arsenal);
     this.virtualPatrolTimer = 11 + Math.random() * 6;
     this.virtualPatrolActive = 0;
     this.virtualPatrolResolved = false;
     this.tracker.clear();
     this.tomatoes2D.length = 0;
     this.splats2D.length = 0;
-    this.pigeons2D.length = 0;
-    this.pigeonSpawn2D = 1.0;
     this.batSwing2D = null;
     this.throwDrag = null;
     this._syncCrouchBtn();
     this.btnToss.hidden = this.mode !== 'baseball';
-    this.btnFire.innerHTML =
-      this.mode === 'baseball' ? '⚾<br>BATEAR' : this.mode === 'tomatoes' ? '🍅<br>ARROJAR' : '🎯<br>DISPARAR';
     this.setBanner(
       this.mode === 'baseball'
-        ? '⚾ Cámara IA · Tocá "🍅 Elevar" y bateá el tomate, o bateá las palomas hacia los autos'
-        : this.mode === 'tomatoes'
-          ? '🍅 Cámara IA · Tocá o deslizá rápido hacia un auto real para arrojar un tomate'
-          : `Cámara IA · ${MODES[this.mode].shortDesc}`,
+        ? '⚾ Cámara IA · Tocá "Elevar" (o Espacio) y bateá hacia un auto real'
+        : `📷 Cámara IA · ${MODES[this.mode].shortDesc}`,
       4.5
     );
     this._syncHUD();
@@ -451,9 +508,11 @@ export class Camera2DGame {
   }
 
   _pop2DTomato() {
+    const projectileType = this.consumeNextProjectile();
     sound.playTomatoGrab();
     this.tomatoes2D.push({
       isSelfToss: true,
+      projectileType,
       x: this.canvas.width * (0.45 + Math.random() * 0.1),
       y: this.canvas.height * 0.82,
       vx: (Math.random() - 0.5) * 40,
@@ -462,13 +521,14 @@ export class Camera2DGame {
       rot: 0,
       rotVel: 5
     });
+    this._syncHUD();
   }
 
   _swing2DBat(tx, ty, force01 = 0.65) {
     sound.playBatSwing(force01);
     this.batSwing2D = { t: 0, duration: 0.22, tx, ty, force01 };
 
-    // 1. Check floating self-tossed tomato ready to bat!
+    // Check floating self-tossed projectile ready to bat!
     for (let i = this.tomatoes2D.length - 1; i >= 0; i--) {
       const tm = this.tomatoes2D[i];
       if (!tm.isSelfToss) continue;
@@ -476,59 +536,45 @@ export class Camera2DGame {
       const sweet = force01 >= 0.65;
       sound.playBatCrack(force01, sweet);
       this._spawnPopup(tm.x, tm.y - 24, sweet ? '💥 ¡PLENO!' : '⚾ ¡BATEADO!', '#fde047');
-      this._throw2DTomato(tx, ty, Math.min(1, force01 + 0.22), true, sweet, tm.x, tm.y);
+      this._throw2DTomato(
+        tx,
+        ty,
+        Math.min(1, force01 + 0.22),
+        true,
+        sweet,
+        tm.x,
+        tm.y,
+        tm.projectileType || 'tomato'
+      );
       return;
     }
 
-    // 2. Check cruising 2D pigeon!
-    let bestP = null;
-    let bestD = Infinity;
-    for (const pg of this.pigeons2D) {
-      if (pg.state !== 'cruising') continue;
-      const d = Math.hypot(pg.x - tx, pg.y - ty);
-      if (d < Math.max(140, this.canvas.width * 0.18) && d < bestD) {
-        bestD = d;
-        bestP = pg;
-      }
-    }
-    if (bestP) {
-      const sweet = force01 >= 0.68;
-      const severity = force01 >= 0.72 ? 'ko' : force01 >= 0.36 ? 'stunned' : 'scared';
-      sound.playBatCrack(force01, sweet);
-      sound.playPigeonHit(severity);
-      bestP.state = severity;
-      bestP.sx = bestP.x;
-      bestP.sy = bestP.y;
-      bestP.tx = tx;
-      bestP.ty = Math.min(this.canvas.height * 0.86, Math.max(ty, this.canvas.height * 0.45));
-      bestP.t = 0;
-      bestP.duration = Math.max(0.28, 0.62 - force01 * 0.26);
-      bestP.force01 = force01;
-      bestP.sweet = sweet;
-      this._spawnExplosion(bestP.x, bestP.y, '#cbd5e1', severity === 'ko' ? 22 : 12);
-      const lbl = severity === 'ko' ? '⚾ ¡K.O. PALOMA!' : severity === 'stunned' ? '💫 ¡MAREADA!' : '🐦 ¡SUSTO!';
-      this._spawnPopup(bestP.x, bestP.y - 24, lbl, severity === 'ko' ? '#fde047' : '#fb923c');
-      return;
-    }
-
-    // No tomato/pigeon in air yet -> friendly prompt to pop one!
-    this.setBanner('🍅 Tocá "Elevar" (o Espacio) para tirar un tomate, o esperá una paloma', 2.4);
+    // No projectile in air yet -> friendly prompt to pop one!
+    this.setBanner('⚾ Tocá "Elevar" (o Espacio) para levantar un proyectil y batearlo', 2.4);
   }
 
-  _throw2DTomato(tx, ty, force01 = 0.6, batted = false, sweet = false, startX = null, startY = null) {
+  _throw2DTomato(tx, ty, force01 = 0.6, batted = false, sweet = false, startX = null, startY = null, projectileType = null) {
+    const type = projectileType && PROJECTILES[projectileType] ? projectileType : this.consumeNextProjectile();
+    const spec = PROJECTILES[type];
     sound.playTomatoWhoosh(force01);
     const sx = startX ?? this.canvas.width * 0.5 + (tx - this.canvas.width * 0.5) * 0.25;
     const sy = startY ?? this.canvas.height + 24;
-    const duration = Math.max(0.22, (batted ? 0.44 : 0.56) - force01 * 0.22);
-    const arcHeight = (65 + (1 - force01) * 130) * (this.canvas.height / 720);
+    const f = Math.max(0, Math.min(1, force01));
+    const speedScale = spec.minLaunchScale + (spec.maxLaunchScale - spec.minLaunchScale) * f;
+    const baseDur = (batted ? 0.44 : 0.56) - f * 0.22;
+    const duration = Math.max(0.2, baseDur / speedScale);
+    const weightDrop = spec.massKg > 1.0 && !batted && f < 0.75 ? (0.75 - f) * this.canvas.height * 0.24 : 0;
+    const finalY = Math.min(this.canvas.height - 16, ty + weightDrop);
+    const arcHeight = (65 + (1 - f) * 130) * (this.canvas.height / 720) * (spec.massKg > 1 ? 1.18 : 1.0);
     this.tomatoes2D.push({
       isSelfToss: false,
+      projectileType: type,
       batted,
       sweet,
       sx,
       sy,
       tx,
-      ty,
+      ty: finalY,
       t: 0,
       duration,
       arcHeight,
@@ -536,17 +582,20 @@ export class Camera2DGame {
       rot: Math.random() * Math.PI * 2,
       rotVel: (Math.random() > 0.5 ? 1 : -1) * (10 + force01 * 12)
     });
+    this._syncHUD();
   }
 
-  _resolve2DTomatoImpact(tx, ty, force01, batted = false, sweet = false) {
+  _resolve2DTomatoImpact(tx, ty, force01, batted = false, sweet = false, projectileType = 'tomato') {
+    const spec = PROJECTILES[projectileType] || PROJECTILES.tomato;
     const rect = this._getVideoRect();
     let best = null;
     let bestDist = Infinity;
+    const radBoost = projectileType === 'balloon' ? 1.32 : projectileType === 'watermelon' ? 1.24 : 1.15;
 
     for (const tr of this.tracker.tracks) {
       const box = this._trackToCanvas(tr, rect);
       const dist = Math.hypot(box.x - tx, box.y - ty);
-      if (dist <= box.rad * 1.15 && dist < bestDist) {
+      if (dist <= box.rad * radBoost && dist < bestDist) {
         bestDist = dist;
         best = { tr, box };
       }
@@ -555,7 +604,8 @@ export class Camera2DGame {
     this.splats2D.push({
       x: tx,
       y: ty,
-      rad: (24 + force01 * 18) * (this.canvas.width / Math.max(1, this.canvas.clientWidth)),
+      projectileType,
+      rad: (24 + force01 * 18) * spec.splatScale * (this.canvas.width / Math.max(1, this.canvas.clientWidth)),
       t: 0,
       life: 3.8,
       seed: Math.random() * 100
@@ -563,9 +613,9 @@ export class Camera2DGame {
     if (this.splats2D.length > 18) this.splats2D.shift();
 
     if (!best) {
-      sound.playTomatoSplat(force01 * 0.75, false);
-      this._spawnExplosion(tx, ty, '#ef4444', 10);
-      if (this.combo > 0) {
+      sound.playProjectileImpact(projectileType, force01 * 0.75, false);
+      this._spawnExplosion(tx, ty, spec.popupColor, 10);
+      if (this.mode !== 'chaos' && this.combo > 0) {
         this.combo = 0;
         this._syncHUD();
       }
@@ -574,155 +624,67 @@ export class Camera2DGame {
 
     const { tr, box } = best;
     const kind = this.tracker.classify(tr);
-    sound.playTomatoSplat(force01, true);
+    sound.playProjectileImpact(projectileType, force01, true);
     this.tracker.addCooldown(tr.cx, tr.cy, Math.max(0.09, tr.w * 0.8), 2200);
     this.tracker.remove(tr);
 
-    if (kind === 'police') {
-      this._triggerSpotted('🚔 ¡Le tiraste un tomate a un patrullero!');
+    if (this.options.police && kind === 'police') {
+      this._triggerSpotted('🚔 ¡Le tiraste un proyectil a un patrullero!');
+      return;
+    }
+
+    if (this.mode === 'red-only' && kind !== 'red' && kind !== 'gold') {
+      sound.playCarHorn();
+      sound.playWrong();
+      this.combo = 0;
+      this.lives = Math.max(0, this.lives - 1);
+      this._spawnExplosion(box.x, box.y, tr.colorHex || '#94a3b8', 14);
+      this._spawnPopup(box.x, box.y - box.rad, '❌ ¡CIVIL!', '#fb7185');
+      this.setBanner(`🎯 ¡Solo autos ROJOS! Era ${tr.label} (-1 vida)`, 2.4);
+      if (this.lives <= 0) this._endGame();
+      this._syncHUD();
       return;
     }
 
     sound.playCarHorn();
     this.combo += 1;
-    const mult = Math.min(5, 1 + Math.floor((this.combo - 1) / 2));
+    const isChaos = this.mode === 'chaos';
+    const mult = isChaos
+      ? Math.min(8, 1 + Math.floor((this.combo - 1) / 2))
+      : Math.min(5, 1 + Math.floor((this.combo - 1) / 2));
     const bonus = batted ? (sweet ? 200 : 120) : force01 >= 0.78 ? 40 : 0;
-    const pts = (kind === 'gold' ? 220 : 120) * mult + bonus;
+    const basePts = Math.round((kind === 'gold' ? 220 : 120) * spec.scoreMult);
+    const pts = basePts * mult + bonus;
     this.score += pts;
-    this._spawnExplosion(box.x, box.y, '#ef4444', 22);
-    const label = batted ? `⚾🍅 +${pts} ¡JONRÓN!` : bonus ? `🍅 +${pts} ¡POTENTE!` : `🍅 +${pts}`;
-    this._spawnPopup(box.x, box.y - box.rad * 0.7, label, batted ? '#fde047' : '#ff6b6b');
-    this._advanceRoundIfNeeded();
-    this._syncHUD();
-  }
 
-  _resolve2DPigeonImpact(pg) {
-    const rect = this._getVideoRect();
-    let best = null;
-    let bestDist = Infinity;
-    for (const tr of this.tracker.tracks) {
-      const box = this._trackToCanvas(tr, rect);
-      const dist = Math.hypot(box.x - pg.tx, box.y - pg.ty);
-      if (dist <= box.rad * 1.25 && dist < bestDist) {
-        bestDist = dist;
-        best = { tr, box };
-      }
-    }
-    this._spawnExplosion(pg.tx, pg.ty, '#e2e8f0', pg.state === 'ko' ? 26 : 16);
-    if (!best) {
-      sound.playPigeonCarBonk(false);
-      return;
-    }
-    const { tr, box } = best;
-    const kind = this.tracker.classify(tr);
-    sound.playPigeonCarBonk(pg.state === 'ko');
-    this.tracker.addCooldown(tr.cx, tr.cy, Math.max(0.09, tr.w * 0.8), 2200);
-    this.tracker.remove(tr);
-
-    if (kind === 'police') {
-      this._triggerSpotted('🚔 ¡Le bateaste una paloma a un patrullero!');
-      return;
-    }
-    sound.playCarHorn();
-    this.combo += 1;
-    const mult = Math.min(5, 1 + Math.floor((this.combo - 1) / 2));
-    const base = pg.state === 'ko' ? 260 : pg.state === 'stunned' ? 190 : 130;
-    const pts = base * mult + (pg.sweet ? 80 : 0);
-    this.score += pts;
-    const lbl = pg.state === 'ko' ? '⚾ ¡JONRÓN PALOMA!' : pg.state === 'stunned' ? '💫 ¡MAREADA!' : '🐦 ¡SUSTO!';
-    this._spawnPopup(box.x, box.y - box.rad * 0.7, `+${pts} ${lbl}`, pg.state === 'ko' ? '#fde047' : '#fb923c');
-    this._advanceRoundIfNeeded();
-    this._syncHUD();
-  }
-
-  _shootAtCanvasPoint(px, py) {
-    sound.playShot();
-
-    // Firing during active police scan exposes you!
-    const stealthMode = this.mode === 'police-stealth' || this.mode === 'combined';
-    if (stealthMode && this.policeDanger > 0.15) {
-      this._triggerSpotted('🚔 ¡Disparaste con el patrullero mirando!');
-      return;
-    }
-
-    const rect = this._getVideoRect();
-    let best = null;
-    let bestDist = Infinity;
-
-    for (const tr of this.tracker.tracks) {
-      const box = this._trackToCanvas(tr, rect);
-      const dist = Math.hypot(box.x - px, box.y - py);
-      if (dist <= box.rad && dist < bestDist) {
-        bestDist = dist;
-        best = { tr, box };
-      }
-    }
-
-    if (!best) {
-      if (this.combo > 0) {
-        this.combo = 0;
-        this._syncHUD();
-      }
-      return;
-    }
-
-    const { tr, box } = best;
-    const kind = this.tracker.classify(tr);
-
-    // Prevent double-hitting the same physical car
-    this.tracker.addCooldown(tr.cx, tr.cy, Math.max(0.09, tr.w * 0.8), 2400);
-    this.tracker.remove(tr);
-
-    if (kind === 'police') {
-      if (this.mode === 'chaos') {
-        this._scoreHit(box, 250, '#60a5fa', true);
-      } else {
-        this._triggerSpotted('🚔 ¡Le disparaste a un patrullero!');
-      }
-      return;
-    }
-
-    if (this.mode === 'red-only' || this.mode === 'combined') {
+    if (isChaos) {
       if (kind === 'red' || kind === 'gold') {
-        this.combo += 1;
-        const mult = Math.min(5, 1 + Math.floor((this.combo - 1) / 2));
-        const basePts = kind === 'gold' ? 220 : 120;
-        this._scoreHit(box, basePts * mult, kind === 'gold' ? '#fde047' : '#ff6b6b', kind === 'gold');
-        this._advanceRoundIfNeeded();
+        const big = projectileType === 'watermelon' || force01 >= 0.72;
+        sound.playExplosion(big);
+        this.puffs.push({ x: box.x, y: box.y, rad: box.rad * 0.85, t: 0 });
+        this._spawnExplosion(box.x, box.y, spec.popupColor, big ? 32 : 22);
       } else {
-        this.combo = 0;
-        this.lives = Math.max(0, this.lives - 1);
-        sound.playWrong();
-        this._spawnExplosion(box.x, box.y, tr.colorHex || '#94a3b8', 14);
-        this._spawnPopup(box.x, box.y - box.rad, '¡INOCENTE!', '#fb7185');
-        this.setBanner(`¡Solo autos ROJOS! Era ${tr.label}`, 2.4);
-        if (this.lives <= 0) this._endGame();
-        this._syncHUD();
+        sound.playTireScreech(0.55);
+        this._spawnExplosion(box.x, box.y, spec.popupColor, 18);
       }
-      return;
+    } else {
+      this._spawnExplosion(box.x, box.y, spec.popupColor, 20);
     }
 
-    if (this.mode === 'police-stealth') {
-      this.combo += 1;
-      const pts = kind === 'red' ? 140 : 70;
-      this._scoreHit(box, pts, '#67e8f9', false);
-      return;
+    let tag = batted ? '¡JONRÓN!' : spec.tag;
+    if (isChaos && kind !== 'red' && kind !== 'gold' && !tag) {
+      tag =
+        projectileType === 'egg'
+          ? '🥚 ¡CIEGO!'
+          : projectileType === 'balloon'
+            ? '🎈 ¡EMPAPADO!'
+            : projectileType === 'watermelon'
+              ? '🍉 ¡ABOLLADO!'
+              : '🍅 ¡VOLANTAZO!';
     }
-
-    // Chaos mode: every real vehicle counts!
-    this.combo += 1;
-    const mult = Math.min(5, 1 + Math.floor((this.combo - 1) / 3));
-    const basePts = tr.category === 'bus' || tr.category === 'truck' ? 180 : tr.category === 'motorcycle' ? 200 : 100;
-    this._scoreHit(box, basePts * mult, '#facc15', tr.category === 'bus' || tr.category === 'truck');
+    const label = tag ? `+${pts} ${tag}` : `${spec.icon} +${pts}`;
+    this._spawnPopup(box.x, box.y - box.rad * 0.7, label, batted ? '#fde047' : spec.popupColor);
     this._advanceRoundIfNeeded();
-  }
-
-  _scoreHit(box, pts, color, big) {
-    this.score += pts;
-    sound.playExplosion(big);
-    this._spawnExplosion(box.x, box.y, color, big ? 34 : 22);
-    this.puffs.push({ x: box.x, y: box.y, rad: box.rad * 0.85, t: 0 });
-    this._spawnPopup(box.x, box.y - box.rad * 0.7, `+${pts}`, color);
     this._syncHUD();
   }
 
@@ -745,7 +707,7 @@ export class Camera2DGame {
     this.virtualPatrolResolved = true;
     sound.playSpotted();
     this.setBanner(msg, 3.0);
-    if (this.lives <= 0) this._endGame();
+    if (this.hasLives && this.lives <= 0) this._endGame();
     this._syncHUD();
   }
 
@@ -777,10 +739,25 @@ export class Camera2DGame {
   }
 
   _syncHUD() {
+    const nextSpec = PROJECTILES[this.nextProjectile] || PROJECTILES.tomato;
     this.elMode.textContent = `${MODES[this.mode].label} · R${this.round}`;
+    this.elNextItem.textContent = `${nextSpec.icon} ${nextSpec.label} (${nextSpec.weightLabel || '180g'})`;
     this.elScore.textContent = `${this.score} pts`;
     this.elCombo.textContent = this.combo > 1 ? `x${this.combo}` : '';
-    this.elLives.textContent = '♥'.repeat(Math.max(0, this.lives)) + '♡'.repeat(Math.max(0, 3 - this.lives));
+    this.elLives.textContent = this.hasLives
+      ? '♥'.repeat(Math.max(0, this.lives)) + '♡'.repeat(Math.max(0, 3 - this.lives))
+      : '∞ Libre';
+
+    this.btnFire.innerHTML = this.mode === 'baseball' ? '⚾<br>BATEAR' : `${nextSpec.icon}<br>ARROJAR`;
+    this.btnToss.textContent = `${nextSpec.icon} Elevar`;
+
+    this.rootEl.querySelectorAll('.d-mode-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.mode === this.mode);
+    });
+    this.btnTogglePolice.textContent = this.options.police ? '🚔 Policía: SÍ' : '🕊️ Policía: NO';
+    this.btnTogglePolice.classList.toggle('is-on', this.options.police);
+    this.btnToggleArsenal.textContent = this.options.arsenal === 'mixed' ? '🎒 Variado' : '🍅 Solo Tomates';
+    this.btnToggleArsenal.classList.toggle('is-on', this.options.arsenal === 'mixed');
 
     const total = this.tracker.tracks.length;
     const reds = this.tracker.tracks.filter((t) => this.tracker.classify(t) === 'red').length;
@@ -789,20 +766,19 @@ export class Camera2DGame {
         ? `IA: ${total} ${total === 1 ? 'vehículo' : 'vehículos'}${reds ? ` (${reds} 🔴)` : ''} · ${Math.round(this.lastAiMs)}ms`
         : `IA activa · buscando autos (${Math.round(this.lastAiMs)}ms)`;
 
-    this.elDangerWrap.classList.toggle('hidden', this.policeDanger < 0.02);
+    this.elDangerWrap.classList.toggle('hidden', !this.options.police || this.policeDanger < 0.02);
     this.elDangerFill.style.width = `${Math.round(this.policeDanger * 100)}%`;
   }
 
   _updateStealth(dt) {
-    const stealthMode = this.mode === 'police-stealth' || this.mode === 'combined';
-    if (!stealthMode || this.gameOver) {
+    if (!this.options.police || this.gameOver) {
       this.policeDanger = Math.max(0, this.policeDanger - dt * 2);
       return;
     }
 
     const realCop = this.tracker.tracks.some((t) => this.tracker.classify(t) === 'police');
 
-    // Periodic patrol siren sweeps so stealth mode is always playable on any real street
+    // Periodic patrol siren sweeps so stealth is always playable on any real street
     if (this.virtualPatrolActive > 0) {
       this.virtualPatrolActive -= dt;
       if (this.virtualPatrolActive <= 0 && !this.virtualPatrolResolved) {
@@ -810,7 +786,6 @@ export class Camera2DGame {
         this.score += 150;
         sound.playStealthOk();
         this.setBanner('🛡️ ¡Pasó el patrullero sin verte! +150 pts', 2.4);
-        if (this.mode === 'police-stealth') this._advanceRoundIfNeeded();
       }
     } else if (!realCop) {
       this.virtualPatrolTimer -= dt;
@@ -913,108 +888,140 @@ export class Camera2DGame {
     this._render(dt, dpr);
   }
 
-  _render(dt, dpr) {
-    const ctx = this.ctx;
-    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+  _draw2DProjectile(ctx, type, x, y, radius, rot) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
 
-    // Subtle red/blue alert vignette when police threat is active
-    if (this.policeDanger > 0.05) {
-      const flash = Math.floor(performance.now() / 180) % 2 === 0;
-      ctx.save();
-      ctx.strokeStyle = this.crouched
-        ? 'rgba(74, 222, 128, 0.5)'
-        : flash
-          ? `rgba(255, 45, 85, ${0.25 + this.policeDanger * 0.45})`
-          : `rgba(59, 130, 246, ${0.25 + this.policeDanger * 0.45})`;
-      ctx.lineWidth = 18 * dpr;
-      ctx.strokeRect(0, 0, this.canvas.width, this.canvas.height);
-      ctx.restore();
-    }
-
-    const rect = this._getVideoRect();
-
-    // Draw tracked vehicles
-    for (const tr of this.tracker.tracks) {
-      const kind = this.tracker.classify(tr);
-      const box = this._trackToCanvas(tr, rect);
-      const isTarget =
-        this.mode === 'chaos' ||
-        ((this.mode === 'tomatoes' || this.mode === 'baseball') && kind !== 'police') ||
-        (this.mode === 'police-stealth' && kind !== 'police') ||
-        ((this.mode === 'red-only' || this.mode === 'combined') && (kind === 'red' || kind === 'gold'));
-
-      const strokeColor =
-        kind === 'police'
-          ? '#3b82f6'
-          : kind === 'red'
-            ? '#ff3b5c'
-            : kind === 'gold'
-              ? '#facc15'
-              : isTarget
-                ? '#38bdf8'
-                : 'rgba(148, 163, 184, 0.85)';
-
-      ctx.save();
-      ctx.strokeStyle = strokeColor;
-      ctx.lineWidth = (isTarget ? 4.5 : 2.5) * dpr;
-
-      // Bounding corners + target circle for valid targets
-      const left = box.x - box.bw / 2;
-      const top = box.y - box.bh / 2;
-      ctx.strokeRect(left, top, box.bw, box.bh);
-
-      if (isTarget) {
-        ctx.beginPath();
-        ctx.arc(box.x, box.y, Math.min(box.bw, box.bh) * 0.34, 0, Math.PI * 2);
-        ctx.stroke();
-        const ch = 12 * dpr;
-        ctx.beginPath();
-        ctx.moveTo(box.x - ch, box.y);
-        ctx.lineTo(box.x + ch, box.y);
-        ctx.moveTo(box.x, box.y - ch);
-        ctx.lineTo(box.x, box.y + ch);
-        ctx.stroke();
-      }
-
-      // Label pill above box
-      const tag =
-        kind === 'police'
-          ? '🚔 PATRULLERO'
-          : kind === 'red'
-            ? `🎯 ${tr.label.toUpperCase()}`
-            : kind === 'gold'
-              ? `⭐ ${tr.label.toUpperCase()}`
-              : !isTarget && (this.mode === 'red-only' || this.mode === 'combined')
-                ? `${tr.label} (NO)`
-                : tr.label;
-
-      ctx.font = `800 ${15 * dpr}px system-ui, sans-serif`;
-      const tw = ctx.measureText(tag).width + 18 * dpr;
-      const th = 26 * dpr;
-      const ty = Math.max(8 * dpr, top - th - 6 * dpr);
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+    if (type === 'egg') {
+      ctx.fillStyle = '#fef3c7';
       ctx.beginPath();
-      ctx.roundRect(box.x - tw / 2, ty, tw, th, 8 * dpr);
+      ctx.ellipse(0, 0, radius * 0.78, radius * 1.05, 0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = strokeColor;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(tag, box.x, ty + th / 2);
-      ctx.restore();
+      ctx.fillStyle = 'rgba(255,255,255,0.55)';
+      ctx.beginPath();
+      ctx.ellipse(-radius * 0.22, -radius * 0.28, radius * 0.2, radius * 0.34, -0.3, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (type === 'balloon') {
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, radius * 0.96, radius * 1.08, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(224,242,254,0.55)';
+      ctx.beginPath();
+      ctx.ellipse(-radius * 0.28, -radius * 0.28, radius * 0.26, radius * 0.38, -0.35, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#0284c7';
+      ctx.beginPath();
+      ctx.moveTo(-radius * 0.18, -radius * 1.04);
+      ctx.lineTo(radius * 0.18, -radius * 1.04);
+      ctx.lineTo(0, -radius * 1.24);
+      ctx.closePath();
+      ctx.fill();
+    } else if (type === 'watermelon') {
+      const rx = radius * 1.28;
+      const ry = radius * 1.02;
+      ctx.fillStyle = '#22c55e';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#14532d';
+      ctx.lineWidth = Math.max(2, radius * 0.16);
+      for (const s of [-0.55, 0, 0.55]) {
+        ctx.beginPath();
+        ctx.ellipse(0, 0, rx * (Math.abs(s) < 0.1 ? 0.22 : 0.65), ry * 0.95, s * 0.35, -1.2, 1.2);
+        ctx.stroke();
+      }
+    } else {
+      ctx.fillStyle = '#dc2626';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, radius * 1.08, radius * 0.9, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255, 220, 220, 0.38)';
+      ctx.beginPath();
+      ctx.ellipse(-radius * 0.32, -radius * 0.25, radius * 0.28, radius * 0.16, -0.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#16a34a';
+      ctx.beginPath();
+      ctx.arc(0, -radius * 0.72, radius * 0.24, 0, Math.PI * 2);
+      ctx.fill();
     }
 
-    // 2D Tomato splats on canvas
-    for (let i = this.splats2D.length - 1; i >= 0; i--) {
-      const sp = this.splats2D[i];
-      sp.t += dt;
-      if (sp.t >= sp.life) {
-        this.splats2D.splice(i, 1);
-        continue;
+    ctx.restore();
+  }
+
+  _draw2DSplat(ctx, sp, dpr) {
+    const type = sp.projectileType || 'tomato';
+    const alpha = sp.t > sp.life - 1.0 ? Math.max(0, (sp.life - sp.t) / 1.0) : 0.92;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(sp.x, sp.y);
+
+    if (type === 'egg') {
+      ctx.fillStyle = 'rgba(254, 252, 232, 0.92)';
+      ctx.beginPath();
+      for (let k = 0; k < 12; k++) {
+        const ang = (k / 12) * Math.PI * 2 + sp.seed;
+        const r = sp.rad * (k % 2 === 0 ? 1.0 : 0.62);
+        const px = Math.cos(ang) * r;
+        const py = Math.sin(ang) * r;
+        if (k === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
       }
-      const alpha = sp.t > sp.life - 1.0 ? Math.max(0, (sp.life - sp.t) / 1.0) : 0.92;
-      ctx.save();
-      ctx.globalAlpha = alpha;
-      ctx.translate(sp.x, sp.y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath();
+      ctx.arc(0, 0, sp.rad * 0.34, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (type === 'balloon') {
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.65)';
+      ctx.beginPath();
+      for (let k = 0; k < 14; k++) {
+        const ang = (k / 14) * Math.PI * 2 + sp.seed;
+        const r = sp.rad * (k % 2 === 0 ? 1.12 : 0.56);
+        const px = Math.cos(ang) * r;
+        const py = Math.sin(ang) * r;
+        if (k === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = 'rgba(224, 242, 254, 0.78)';
+      for (let k = 0; k < 6; k++) {
+        const ang = k * 1.05 + sp.seed;
+        ctx.beginPath();
+        ctx.arc(Math.cos(ang) * sp.rad * 0.75, Math.sin(ang) * sp.rad * 0.75, 4 * dpr, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (type === 'watermelon') {
+      ctx.fillStyle = '#f43f5e';
+      ctx.beginPath();
+      for (let k = 0; k < 14; k++) {
+        const ang = (k / 14) * Math.PI * 2 + sp.seed;
+        const r = sp.rad * (k % 2 === 0 ? 1.08 : 0.58);
+        const px = Math.cos(ang) * r;
+        const py = Math.sin(ang) * r;
+        if (k === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#16a34a';
+      for (let k = 0; k < 4; k++) {
+        const ang = k * 1.5 + sp.seed;
+        ctx.beginPath();
+        ctx.ellipse(Math.cos(ang) * sp.rad * 0.72, Math.sin(ang) * sp.rad * 0.72, 6 * dpr, 3 * dpr, ang, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = '#0f172a';
+      for (let k = 0; k < 6; k++) {
+        const ang = k * 1.05 + sp.seed;
+        ctx.beginPath();
+        ctx.ellipse(Math.cos(ang) * sp.rad * 0.36, Math.sin(ang) * sp.rad * 0.36, 3 * dpr, 1.6 * dpr, ang, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else {
       ctx.fillStyle = '#dc2626';
       ctx.beginPath();
       for (let k = 0; k < 12; k++) {
@@ -1034,85 +1041,107 @@ export class Camera2DGame {
         ctx.ellipse(Math.cos(ang) * sp.rad * 0.35, Math.sin(ang) * sp.rad * 0.35, 3 * dpr, 1.7 * dpr, ang, 0, Math.PI * 2);
         ctx.fill();
       }
+    }
+    ctx.restore();
+  }
+
+  _render(dt, dpr) {
+    const ctx = this.ctx;
+    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+
+    // Subtle red/blue alert vignette when police threat is active
+    if (this.options.police && this.policeDanger > 0.05) {
+      const flash = Math.floor(performance.now() / 180) % 2 === 0;
+      ctx.save();
+      ctx.strokeStyle = this.crouched
+        ? 'rgba(74, 222, 128, 0.5)'
+        : flash
+          ? `rgba(255, 45, 85, ${0.25 + this.policeDanger * 0.45})`
+          : `rgba(59, 130, 246, ${0.25 + this.policeDanger * 0.45})`;
+      ctx.lineWidth = 18 * dpr;
+      ctx.strokeRect(0, 0, this.canvas.width, this.canvas.height);
       ctx.restore();
     }
 
-    // Spawn & render 2D passing urban pigeons in Baseball mode
-    if (this.mode === 'baseball' && !this.gameOver) {
-      this.pigeonSpawn2D -= dt;
-      if (this.pigeonSpawn2D <= 0 && this.pigeons2D.filter((p) => p.state === 'cruising').length < 3) {
-        const fromLeft = Math.random() < 0.5;
-        this.pigeons2D.push({
-          state: 'cruising',
-          x: fromLeft ? -40 * dpr : this.canvas.width + 40 * dpr,
-          y: this.canvas.height * (0.24 + Math.random() * 0.34),
-          vx: (fromLeft ? 1 : -1) * (150 + Math.random() * 110) * dpr,
-          phase: Math.random() * Math.PI * 2,
-          rot: 0
-        });
-        sound.playPigeonCoo();
-        this.pigeonSpawn2D = 2.0 + Math.random() * 1.8;
+    const rect = this._getVideoRect();
+
+    // Draw tracked vehicles
+    for (const tr of this.tracker.tracks) {
+      const rawKind = this.tracker.classify(tr);
+      const kind = !this.options.police && rawKind === 'police' ? 'other' : rawKind;
+      const box = this._trackToCanvas(tr, rect);
+      const isTarget =
+        this.mode === 'red-only'
+          ? kind === 'red' || kind === 'gold'
+          : kind !== 'police';
+
+      const strokeColor =
+        kind === 'police'
+          ? '#3b82f6'
+          : kind === 'red'
+            ? '#ff3b5c'
+            : kind === 'gold'
+              ? '#facc15'
+              : isTarget
+                ? '#38bdf8'
+                : 'rgba(148, 163, 184, 0.85)';
+
+      ctx.save();
+      ctx.strokeStyle = strokeColor;
+      ctx.lineWidth = (isTarget ? 4.5 : 2.5) * dpr;
+
+      const left = box.x - box.bw / 2;
+      const top = box.y - box.bh / 2;
+      ctx.strokeRect(left, top, box.bw, box.bh);
+
+      if (isTarget) {
+        ctx.beginPath();
+        ctx.arc(box.x, box.y, Math.min(box.bw, box.bh) * 0.34, 0, Math.PI * 2);
+        ctx.stroke();
+        const ch = 12 * dpr;
+        ctx.beginPath();
+        ctx.moveTo(box.x - ch, box.y);
+        ctx.lineTo(box.x + ch, box.y);
+        ctx.moveTo(box.x, box.y - ch);
+        ctx.lineTo(box.x, box.y + ch);
+        ctx.stroke();
       }
+
+      const tag =
+        kind === 'police'
+          ? '🚔 PATRULLERO'
+          : kind === 'red'
+            ? `🎯 ${tr.label.toUpperCase()}`
+            : kind === 'gold'
+              ? `⭐ ${tr.label.toUpperCase()}`
+              : !isTarget && this.mode === 'red-only'
+                ? `${tr.label} (CIVIL)`
+                : tr.label;
+
+      ctx.font = `800 ${15 * dpr}px system-ui, sans-serif`;
+      const tw = ctx.measureText(tag).width + 18 * dpr;
+      const th = 26 * dpr;
+      const ty = Math.max(8 * dpr, top - th - 6 * dpr);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+      ctx.beginPath();
+      ctx.roundRect(box.x - tw / 2, ty, tw, th, 8 * dpr);
+      ctx.fill();
+      ctx.fillStyle = strokeColor;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(tag, box.x, ty + th / 2);
+      ctx.restore();
     }
 
-    for (let i = this.pigeons2D.length - 1; i >= 0; i--) {
-      const pg = this.pigeons2D[i];
-      if (pg.state === 'cruising') {
-        pg.phase += dt * 11;
-        pg.x += pg.vx * dt;
-        pg.y += Math.sin(pg.phase * 0.5) * 28 * dpr * dt;
-        const sc = 26 * dpr;
-        ctx.save();
-        ctx.translate(pg.x, pg.y);
-        ctx.scale(pg.vx >= 0 ? 1 : -1, 1);
-        ctx.fillStyle = '#94a3b8';
-        ctx.beginPath();
-        ctx.ellipse(0, 0, sc, sc * 0.58, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#10b981';
-        ctx.beginPath();
-        ctx.arc(sc * 0.68, -sc * 0.25, sc * 0.34, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#475569';
-        ctx.beginPath();
-        ctx.ellipse(-sc * 0.1, -sc * 0.2 + Math.sin(pg.phase) * sc * 0.45, sc * 0.65, sc * 0.24, -0.35, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#f59e0b';
-        ctx.beginPath();
-        ctx.moveTo(sc * 0.98, -sc * 0.28);
-        ctx.lineTo(sc * 1.32, -sc * 0.18);
-        ctx.lineTo(sc * 0.98, -sc * 0.1);
-        ctx.fill();
-        ctx.restore();
-        if (pg.x < -80 * dpr || pg.x > this.canvas.width + 80 * dpr) {
-          this.pigeons2D.splice(i, 1);
-        }
-      } else {
-        pg.t += dt;
-        const p = Math.min(1, pg.t / pg.duration);
-        const x = pg.sx + (pg.tx - pg.sx) * p;
-        const y = pg.sy + (pg.ty - pg.sy) * p - Math.sin(p * Math.PI) * 90 * dpr;
-        const sc = (28 - p * 15) * dpr;
-        pg.rot += (pg.state === 'ko' ? 20 : 9) * dt;
-        ctx.save();
-        ctx.translate(x, y);
-        ctx.rotate(pg.rot);
-        ctx.fillStyle = '#94a3b8';
-        ctx.beginPath();
-        ctx.ellipse(0, 0, sc, sc * 0.6, 0, 0, Math.PI * 2);
-        ctx.fill();
-        if (pg.state !== 'scared') {
-          ctx.fillStyle = '#fde047';
-          ctx.font = `900 ${16 * dpr}px system-ui, sans-serif`;
-          ctx.fillText('★', -sc * 0.7, -sc * 0.7);
-          ctx.fillText('★', sc * 0.4, -sc * 0.5);
-        }
-        ctx.restore();
-        if (p >= 1) {
-          this.pigeons2D.splice(i, 1);
-          this._resolve2DPigeonImpact(pg);
-        }
+    // 2D splats on canvas
+    for (let i = this.splats2D.length - 1; i >= 0; i--) {
+      const sp = this.splats2D[i];
+      sp.t += dt;
+      if (sp.t >= sp.life) {
+        this.splats2D.splice(i, 1);
+        continue;
       }
+      this._draw2DSplat(ctx, sp, dpr);
     }
 
     // 2D Bat swing visual arc
@@ -1136,28 +1165,17 @@ export class Camera2DGame {
       if (p >= 1) this.batSwing2D = null;
     }
 
-    // Flying parabolic & self-tossed 2D tomatoes
+    // Flying parabolic & self-tossed 2D projectiles
     for (let i = this.tomatoes2D.length - 1; i >= 0; i--) {
       const tm = this.tomatoes2D[i];
+      const type = tm.projectileType || 'tomato';
       if (tm.isSelfToss) {
         tm.t += dt;
         tm.vy += this.canvas.height * 1.35 * dt;
         tm.x += tm.vx * dt;
         tm.y += tm.vy * dt;
         tm.rot += tm.rotVel * dt;
-        const radius = 36 * dpr;
-        ctx.save();
-        ctx.translate(tm.x, tm.y);
-        ctx.rotate(tm.rot);
-        ctx.fillStyle = '#dc2626';
-        ctx.beginPath();
-        ctx.ellipse(0, 0, radius * 1.08, radius * 0.9, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#16a34a';
-        ctx.beginPath();
-        ctx.arc(0, -radius * 0.72, radius * 0.24, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
+        this._draw2DProjectile(ctx, type, tm.x, tm.y, 36 * dpr, tm.rot);
         if (tm.y > this.canvas.height + 60 * dpr || tm.t > 2.2) {
           this.tomatoes2D.splice(i, 1);
         }
@@ -1171,26 +1189,11 @@ export class Camera2DGame {
       const radius = (34 - p * 21) * dpr;
       tm.rot += tm.rotVel * dt;
 
-      ctx.save();
-      ctx.translate(x, y);
-      ctx.rotate(tm.rot);
-      ctx.fillStyle = '#dc2626';
-      ctx.beginPath();
-      ctx.ellipse(0, 0, radius * 1.08, radius * 0.9, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = 'rgba(255, 220, 220, 0.38)';
-      ctx.beginPath();
-      ctx.ellipse(-radius * 0.32, -radius * 0.25, radius * 0.28, radius * 0.16, -0.4, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#16a34a';
-      ctx.beginPath();
-      ctx.arc(0, -radius * 0.72, radius * 0.24, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
+      this._draw2DProjectile(ctx, type, x, y, radius, tm.rot);
 
       if (p >= 1) {
         this.tomatoes2D.splice(i, 1);
-        this._resolve2DTomatoImpact(tm.tx, tm.ty, tm.force01, tm.batted, tm.sweet);
+        this._resolve2DTomatoImpact(tm.tx, tm.ty, tm.force01, tm.batted, tm.sweet, type);
       }
     }
 

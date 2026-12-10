@@ -1,41 +1,60 @@
 import * as THREE from 'three';
-import { createVehicleMesh, EffectsManager } from './vehicles.js';
-import { TomatoSystem, createTomatoCrateProp } from './tomatoes.js';
+import {
+  createVehicleMesh,
+  EffectsManager,
+  applyVehicleImpactVisual,
+  updateVehicleReactionVisuals
+} from './vehicles.js';
+import { TomatoSystem, createTomatoCrateProp, PROJECTILES, pickProjectileType } from './tomatoes.js';
 import { computeBatExitVelocity } from './baseball.js';
 import { sound } from './audio.js';
 
+const _vHood = new THREE.Vector3();
+
 export const MODES = {
-  'red-only': {
-    id: 'red-only',
-    label: 'Solo Autos Rojos',
-    shortDesc: 'Dispará a los autos rojos y dorados. No toques los demás.'
-  },
-  'police-stealth': {
-    id: 'police-stealth',
-    label: 'Esconderse de la Policía',
-    shortDesc: 'Agachate de verdad cuando pasa un patrullero con el foco.'
+  classic: {
+    id: 'classic',
+    label: 'Clásico',
+    shortDesc: 'Arrojá proyectiles a los autos y agachate cuando pasa la policía.',
+    defaults: { police: true, arsenal: 'tomatoes' }
   },
   chaos: {
     id: 'chaos',
-    label: 'Caos / Combos',
-    shortDesc: 'Reventá todo lo que pase por la calle y encadená combos.'
+    label: 'Caos Total',
+    shortDesc: 'Tráfico a full, impactos explosivos y combos x8. ¡Reventá todo!',
+    defaults: { police: false, arsenal: 'mixed' }
   },
-  combined: {
-    id: 'combined',
-    label: 'Rondas Combinadas',
-    shortDesc: 'Cazá autos rojos para subir de ronda mientras esquivás patrulleros.'
-  },
-  tomatoes: {
-    id: 'tomatoes',
-    label: 'Arrojar Tomates',
-    shortDesc: 'Agarrá tomates con agarre o gatillo, mové el brazo y soltá para lanzarlos.'
+  'red-only': {
+    id: 'red-only',
+    label: 'Solo Rojos',
+    shortDesc: 'Solo pegale a autos rojos y dorados. Si tocás un civil perdés vida.',
+    defaults: { police: true, arsenal: 'tomatoes' }
   },
   baseball: {
     id: 'baseball',
     label: 'Bate Callejero',
-    shortDesc: 'Toque rápido en el tomate para elevarlo y batealo hacia los autos.'
+    shortDesc: 'Elevá el proyectil y batealo hacia los autos para clavar jonrones.',
+    defaults: { police: false, arsenal: 'tomatoes' }
   }
 };
+
+export function normalizeModeId(id) {
+  if (MODES[id]) return id;
+  if (id === 'combined' || id === 'tomatoes' || id === 'police-stealth') return 'classic';
+  return 'classic';
+}
+
+export function resolveMatchOptions(modeId, overrides = null) {
+  const safeMode = normalizeModeId(modeId);
+  const defs = MODES[safeMode].defaults;
+  if (!overrides || typeof overrides !== 'object') {
+    return { ...defs };
+  }
+  return {
+    police: typeof overrides.police === 'boolean' ? overrides.police : defs.police,
+    arsenal: overrides.arsenal === 'mixed' ? 'mixed' : overrides.arsenal === 'tomatoes' ? 'tomatoes' : defs.arsenal
+  };
+}
 
 export class LaLlecaGame {
   constructor(scene, street, hud) {
@@ -52,7 +71,10 @@ export class LaLlecaGame {
     this.scene.add(this.vehiclesGroup);
 
     this.vehicles = [];
-    this.mode = 'combined';
+    this.mode = 'classic';
+    this.options = { ...MODES.classic.defaults };
+    this.hasLives = true;
+    this.nextProjectile = 'tomato';
     this.score = 0;
     this.combo = 0;
     this.lives = 3;
@@ -79,13 +101,19 @@ export class LaLlecaGame {
     this.onStateChange = null;
   }
 
-  start(modeId = this.mode) {
-    if (MODES[modeId]) this.mode = modeId;
+  start(modeId = this.mode, options = null) {
+    const safeMode = normalizeModeId(modeId);
+    this.mode = safeMode;
+    this.options = options
+      ? resolveMatchOptions(safeMode, options)
+      : resolveMatchOptions(safeMode, this.options);
+
     this.clearVehicles();
     this.tomatoes.clear();
     this.score = 0;
     this.combo = 0;
-    this.lives = 3;
+    this.hasLives = this.mode === 'red-only' || this.options.police;
+    this.lives = this.hasLives ? 3 : 99;
     this.round = 1;
     this.targetsInRound = 0;
     this.gameOver = false;
@@ -95,23 +123,80 @@ export class LaLlecaGame {
     this.calStep = 0;
     this.lastThrow = null;
     this.quickTapTipShown = false;
+    this.nextProjectile = pickProjectileType(this.options.arsenal);
     this.street.setCalibrating(false);
     this._syncCrateVisibility();
     this.setBanner(MODES[this.mode].shortDesc, 4.8);
     this._emitState();
   }
 
+  isThrowMode() {
+    return this.mode !== 'baseball';
+  }
+
   isTomatoMode() {
-    return this.mode === 'tomatoes';
+    return this.isThrowMode();
   }
 
   isBaseballMode() {
     return this.mode === 'baseball';
   }
 
+  setMode(modeId, options = null) {
+    const safeMode = normalizeModeId(modeId);
+    const nextOpts = resolveMatchOptions(safeMode, options || MODES[safeMode].defaults);
+    this.start(safeMode, nextOpts);
+  }
+
+  setOptions(partial = {}) {
+    const prevArsenal = this.options.arsenal;
+    this.options = resolveMatchOptions(this.mode, { ...this.options, ...partial });
+    this.hasLives = this.mode === 'red-only' || this.options.police;
+
+    if (!this.options.police) {
+      this.policeDanger = 0;
+      for (let i = this.vehicles.length - 1; i >= 0; i--) {
+        if (this.vehicles[i].spec.isPolice) {
+          this._disposeVehicleSplats(this.vehicles[i]);
+          this.vehiclesGroup.remove(this.vehicles[i].mesh.group);
+          this.vehicles.splice(i, 1);
+        }
+      }
+    }
+
+    if (!this.hasLives) {
+      this.lives = 99;
+    } else if (this.lives > 3) {
+      this.lives = 3;
+    }
+
+    if (this.options.arsenal !== prevArsenal || !PROJECTILES[this.nextProjectile]) {
+      this.nextProjectile = pickProjectileType(this.options.arsenal);
+    }
+    this.tomatoCrate.userData?.setArsenal?.(this.options.arsenal);
+
+    const parts = [
+      this.options.police ? '🚔 Con Policía' : '🕊️ Sin Policía',
+      this.options.arsenal === 'mixed' ? '🎒 Variado (🍅🥚🎈🍉)' : '🍅 Solo Tomates'
+    ];
+    this.setBanner(`Opciones: ${parts.join(' · ')}`, 2.6);
+    this._emitState();
+  }
+
+  consumeNextProjectile() {
+    const current = PROJECTILES[this.nextProjectile] ? this.nextProjectile : 'tomato';
+    if (this.options.arsenal === 'mixed') {
+      this.nextProjectile = pickProjectileType('mixed', current);
+    } else {
+      this.nextProjectile = 'tomato';
+    }
+    return current;
+  }
+
   _syncCrateVisibility() {
-    const show = this.running && (this.mode === 'tomatoes' || this.mode === 'baseball') && !this.street.isMR;
+    const show = this.running && !this.street.isMR;
     this.tomatoCrate.visible = show;
+    this.tomatoCrate.userData?.setArsenal?.(this.options.arsenal);
     if (show) {
       if (this.street.mapId === 'puente-illia') {
         this.tomatoCrate.position.set(1.3, 0.0, -1.25);
@@ -124,28 +209,52 @@ export class LaLlecaGame {
   }
 
   throwTomato(origin, velocity, angularVelocity, meta = {}) {
-    if (!this.running || this.gameOver || (!this.isTomatoMode() && !this.isBaseballMode())) {
+    if (!this.running || this.gameOver) {
       return { thrown: false };
     }
     const isSelfToss =
       Boolean(meta.isSelfToss) ||
       (this.isBaseballMode() && velocity.y > 1.2 && Math.hypot(velocity.x, velocity.z) < 4.8);
-    const item = this.tomatoes.spawnTomato(origin, velocity, angularVelocity, { ...meta, isSelfToss });
+
+    const projectileType =
+      meta.projectileType && PROJECTILES[meta.projectileType]
+        ? meta.projectileType
+        : this.consumeNextProjectile();
+    const projSpec = PROJECTILES[projectileType];
+
+    // Throwing while a police car is actively scanning and standing up increases exposure!
+    if (this.options.police && !isSelfToss) {
+      const scanningCop = this.vehicles.find((v) => v.spec.isPolice && v.inScanZone && !v.resolved);
+      if (scanningCop && !this.crouched) {
+        scanningCop.exposure += 0.35;
+        if (scanningCop.exposure >= 1.0) {
+          this._triggerPoliceSpotted(scanningCop, '🚔 ¡Te vio el patrullero lanzando!');
+        }
+      }
+    }
+
+    const item = this.tomatoes.spawnTomato(origin, velocity, angularVelocity, {
+      ...meta,
+      isSelfToss,
+      projectileType
+    });
     sound.playTomatoWhoosh(isSelfToss ? 0.25 : item.force01);
     if (!isSelfToss) {
       this.lastThrow = {
         speedKmh: Math.round(item.launchSpeed * 3.6),
         forcePct: Math.round(item.force01 * 100),
         kind: 'tomato',
+        projectileType,
+        projectileIcon: projSpec.icon,
         wasQuickTap: Boolean(meta.wasQuickTap)
       };
     }
-    if (this.isTomatoMode() && meta.wasQuickTap && !this.quickTapTipShown) {
+    if (this.isThrowMode() && meta.wasQuickTap && !this.quickTapTipShown) {
       this.quickTapTipShown = true;
       this.setBanner('💡 Mantené agarre/gatillo, mové el brazo y soltá para lanzar con tu fuerza real', 4.5);
     }
     this._emitState();
-    return { thrown: true, speed: item.launchSpeed, force01: item.force01 };
+    return { thrown: true, speed: item.launchSpeed, force01: item.force01, projectileType };
   }
 
   popTomatoForBat(headPos, headQuat, handOffsetSide = 0, handWorldPos = null) {
@@ -179,36 +288,44 @@ export class LaLlecaGame {
       horiz.z * 1.1 + fwd.z * 0.12
     );
     const spin = new THREE.Vector3(3.2, 1.4, -2.2);
-    this.tomatoes.spawnTomato(origin, vel, spin, { isSelfToss: true, force01: 0.22 });
+    const projectileType = this.consumeNextProjectile();
+    this.tomatoes.spawnTomato(origin, vel, spin, { isSelfToss: true, force01: 0.22, projectileType });
     sound.playTomatoGrab();
+    this._emitState();
     return true;
   }
 
   processBatSwing(batTracker, fallbackForwardDir, minSpeed = 1.45) {
     if (!this.running || this.gameOver || !this.isBaseballMode()) return null;
 
-    // Check flying tomatoes in strike zone (self-tossed or airborne!)
+    // Check flying projectiles in strike zone (self-tossed or airborne!)
     for (const t of this.tomatoes.flying) {
       if (t.batCooldown > 0) continue;
-      const hit = batTracker.testSweptHit(t.pos, 0.09, 0.15);
+      const spec = t.spec || PROJECTILES.tomato;
+      const hit = batTracker.testSweptHit(t.pos, Math.max(0.09, spec.radius + 0.02), 0.15);
       if (!hit || hit.batSpeed < minSpeed) continue;
 
       const exit = computeBatExitVelocity(hit, fallbackForwardDir, 10.5, 34.5);
+      exit.velocity.multiplyScalar(spec.batSpeedScale || 1.0);
+      exit.exitSpeed = exit.velocity.length();
       this.tomatoes.applyBatHit(t, exit.velocity, exit.hitForce01, exit.sweetSpot);
       sound.playBatCrack(exit.hitForce01, exit.sweetSpot);
 
       const label = exit.sweetSpot && exit.hitForce01 >= 0.7 ? '💥 ¡PLENO!' : '⚾ ¡BATEADO!';
-      this.effects.spawnPopup(t.pos.clone(), label, exit.sweetSpot ? '#fde047' : '#ff6b6b');
+      this.effects.spawnPopup(t.pos.clone(), label, exit.sweetSpot ? '#fde047' : spec.popupColor);
       this.lastThrow = {
         speedKmh: Math.round(exit.exitSpeed * 3.6),
         forcePct: Math.round(exit.hitForce01 * 100),
         kind: 'bat-tomato',
+        projectileType: t.projectileType,
+        projectileIcon: spec.icon,
         sweetSpot: exit.sweetSpot
       };
       this._emitState();
       return {
         hit: true,
         kind: 'tomato',
+        projectileType: t.projectileType,
         force01: exit.hitForce01,
         sweetSpot: exit.sweetSpot,
         exitSpeed: exit.exitSpeed
@@ -216,11 +333,6 @@ export class LaLlecaGame {
     }
 
     return null;
-  }
-
-  setMode(modeId) {
-    if (!MODES[modeId]) return;
-    this.start(modeId);
   }
 
   calibrateStandingHeight(headY, announce = false) {
@@ -257,10 +369,8 @@ export class LaLlecaGame {
   }
 
   handleCalibrationClick(rayOrigin, rayDir) {
-    // Intersect with a virtual street plane or project 15m along the ray downwards
     let hitPoint;
     if (rayDir.y < -0.05) {
-      // Intersect with horizontal plane at current street height (or 4.6m below)
       const planeY = this.calStep === 2 && this.calPointA ? this.calPointA.y : this.street.origin.y;
       const t = (planeY - rayOrigin.y) / rayDir.y;
       const clampedT = THREE.MathUtils.clamp(t, 6, 35);
@@ -330,91 +440,17 @@ export class LaLlecaGame {
       }
     }
 
-    if (!this.running || this.gameOver) return { hit: false };
-    if (this.mode === 'tomatoes' || this.mode === 'baseball') return { hit: false };
-
-    sound.playShot();
-
-    // Firing while a police car is actively scanning exposes you immediately!
-    const scanningCop = this.vehicles.find((v) => v.spec.isPolice && v.inScanZone && !v.resolved);
-    if (scanningCop && (this.mode === 'police-stealth' || this.mode === 'combined')) {
-      this._triggerPoliceSpotted(scanningCop, '¡Disparaste frente a la policía!');
-      return { hit: true, penalty: true };
-    }
-
-    const hits = raycaster.intersectObjects(this.getHitMeshes(), false);
-    if (hits.length === 0) {
-      if (this.combo > 0) {
-        this.combo = 0;
-        this._emitState();
-      }
-      return { hit: false };
-    }
-
-    const hitMesh = hits[0].object;
-    const idx = this.vehicles.findIndex((v) => v.mesh.hitMesh === hitMesh);
-    if (idx === -1) return { hit: false };
-
-    const v = this.vehicles[idx];
-    const worldPos = v.mesh.group.position.clone();
-    const entityType =
-      hitMesh.userData.entityType ||
-      (v.spec.isPolice ? 'police' : v.spec.isRed ? 'red-target' : 'civilian');
-
-    // Evaluate hit rules strictly by entity type
-    if (entityType === 'police') {
-      v.wobble = 0.65;
-      if (!v.resolved) {
-        this._triggerPoliceSpotted(v, '🚔 ¡Le disparaste a un patrullero!');
-      } else {
-        sound.playWrong();
-        this.effects.spawnPopup(worldPos, '🚔 ¡PATRULLERO!', '#60a5fa');
-      }
-      return { hit: true, penalty: true };
-    }
-
-    if (this.mode === 'red-only' || this.mode === 'combined' || this.mode === 'police-stealth') {
-      if (entityType === 'red-target') {
-        this.combo += 1;
-        const mult = Math.min(5, 1 + Math.floor((this.combo - 1) / 2));
-        const pts = (this.mode === 'police-stealth' ? 120 : v.spec.points) * mult;
-        this._destroyVehicle(idx, worldPos, pts, v.spec.isBonus ? '#fde047' : '#ff6b6b', v.spec.isBonus);
-        this._advanceRoundIfNeeded();
-        return { hit: true, good: true };
-      }
-
-      // Civilian vehicle: NEVER destroy or remove; apply horn + penalty/ignore
-      v.wobble = 0.68;
-      sound.playCarHorn();
-      sound.playWrong();
-      this.combo = 0;
-      this.effects.spawnPopup(worldPos, '❌ ¡CIVIL!', '#fb7185');
-      if (this.mode === 'red-only' || this.mode === 'combined') {
-        this.lives = Math.max(0, this.lives - 1);
-        this.setBanner('¡Solo autos ROJOS! No dispares a civiles (-1 vida)', 2.4);
-        if (this.lives <= 0) this._endGame();
-      } else {
-        this.setBanner('¡Civil! Solo dispará a objetivos rojos', 1.8);
-      }
-      this._emitState();
-      return { hit: true, penalty: true };
-    }
-
-    // Chaos mode: non-police vehicles score!
-    this.combo += 1;
-    const mult = Math.min(5, 1 + Math.floor((this.combo - 1) / 3));
-    const pts = v.spec.points * mult;
-    this._destroyVehicle(idx, worldPos, pts, '#facc15', v.spec.kind === 'truck');
-    this._advanceRoundIfNeeded();
-    return { hit: true, good: true };
+    return { hit: false };
   }
 
-  _destroyVehicle(idx, pos, pts, color, big) {
+  _destroyVehicle(idx, pos, pts, color, big, tag = '') {
     const v = this.vehicles[idx];
+    if (!v) return;
+    this._disposeVehicleSplats(v);
     this.score += pts;
     sound.playExplosion(big);
     this.effects.spawnExplosion(pos, v.spec.color, big ? 28 : 18);
-    this.effects.spawnPopup(pos, `+${pts}`, color);
+    this.effects.spawnPopup(pos, tag ? `+${pts} ${tag}` : `+${pts}`, color);
     this.vehiclesGroup.remove(v.mesh.group);
     this.vehicles.splice(idx, 1);
     this._emitState();
@@ -427,12 +463,15 @@ export class LaLlecaGame {
       this.targetsInRound = 0;
       this.round += 1;
       sound.playRoundUp();
+      const policeNote = this.options.police ? ' · ¡Ojo con la policía!' : '';
       const msg =
         this.mode === 'baseball'
-          ? `⚾ ¡RONDA ${this.round}! Más tráfico para tus batazos`
-          : this.mode === 'tomatoes'
-            ? `🍅 ¡RONDA ${this.round}! Tráfico más rápido · ¡Ojo con la policía!`
-            : `🔥 ¡RONDA ${this.round}! Más tráfico y patrulleros`;
+          ? `⚾ ¡RONDA ${this.round}! Más tráfico para tus batazos${policeNote}`
+          : this.mode === 'chaos'
+            ? `💥 ¡RONDA ${this.round}! Tráfico frenético${policeNote}`
+            : this.mode === 'red-only'
+              ? `🎯 ¡RONDA ${this.round}! Autos rojos más rápidos${policeNote}`
+              : `🍅 ¡RONDA ${this.round}! Tráfico más rápido${policeNote}`;
       this.setBanner(msg, 3.0);
     }
   }
@@ -445,7 +484,7 @@ export class LaLlecaGame {
     sound.playSpotted();
     this.effects.spawnPopup(v.mesh.group.position.clone(), '¡TE VIERON!', '#ff4d6d');
     this.setBanner(reason, 2.8);
-    if (this.lives <= 0) this._endGame();
+    if (this.hasLives && this.lives <= 0) this._endGame();
     this._emitState();
   }
 
@@ -459,6 +498,10 @@ export class LaLlecaGame {
     if (!action) return;
     if (action.startsWith('mode:')) {
       this.setMode(action.slice(5));
+    } else if (action === 'opt:police') {
+      this.setOptions({ police: !this.options.police });
+    } else if (action === 'opt:arsenal') {
+      this.setOptions({ arsenal: this.options.arsenal === 'mixed' ? 'tomatoes' : 'mixed' });
     } else if (action === 'action:calibrate') {
       this.startCalibration(this.standingY);
     } else if (action === 'action:restart') {
@@ -468,20 +511,19 @@ export class LaLlecaGame {
 
   _pickVehicleType() {
     const r = Math.random();
-    const policeChance =
-      this.mode === 'police-stealth'
-        ? Math.min(0.48, 0.30 + this.round * 0.03)
-        : this.mode === 'combined'
-          ? Math.min(0.32, 0.16 + this.round * 0.025)
-          : this.mode === 'tomatoes' || this.mode === 'baseball'
-            ? Math.min(0.18, 0.10 + (this.round - 1) * 0.015)
-            : this.mode === 'chaos'
-              ? 0.08
-              : 0;
+    const policeChance = !this.options.police
+      ? 0
+      : this.mode === 'classic'
+        ? Math.min(0.32, 0.18 + (this.round - 1) * 0.025)
+        : this.mode === 'red-only'
+          ? Math.min(0.28, 0.16 + (this.round - 1) * 0.02)
+          : this.mode === 'chaos'
+            ? Math.min(0.22, 0.13 + (this.round - 1) * 0.018)
+            : Math.min(0.20, 0.12 + (this.round - 1) * 0.015);
 
     if (r < policeChance) return 'police';
 
-    if (this.mode === 'red-only' || this.mode === 'combined') {
+    if (this.mode === 'red-only') {
       const p = Math.random();
       if (p < 0.07) return 'goldBonus';
       if (p < 0.30) return 'redSedan';
@@ -511,7 +553,8 @@ export class LaLlecaGame {
 
     const mesh = createVehicleMesh(typeKey);
     const [minS, maxS] = mesh.spec.speedRange;
-    const speedBoost = 1 + (this.round - 1) * 0.08;
+    const modeSpeedScale = this.mode === 'chaos' ? 1.12 : 1.0;
+    const speedBoost = (1 + (this.round - 1) * 0.08) * modeSpeedScale;
     const desiredSpeed = (minS + Math.random() * (maxS - minS)) * speedBoost;
     const halfLen = mesh.spec.kind === 'truck' ? 3.55 : 2.35;
 
@@ -534,55 +577,267 @@ export class LaLlecaGame {
       resolved: false,
       tomatoHits: 0,
       wobble: 0,
+      latOffset: 0,
+      latVel: 0,
+      swerveState: 'normal',
+      swerveTimer: 0,
+      swerveDir: 0,
+      swerveStyle: 'none',
+      swerveYaw: 0,
+      swerveYawVel: 0,
+      crashTimer: 0,
+      explodeFuse: 0,
+      suspY: 0,
+      suspVel: 0,
+      dentRoll: 0,
+      crashPitch: 0,
+      wetTimer: 0,
+      wetDripAcc: 0,
+      smokeTimer: 0,
+      smokeAcc: 0,
+      tireSmokeAcc: 0,
+      wiperTimer: 0,
+      wipers: null,
+      drips: [],
+      lastHitType: null,
       splatMats: []
     });
   }
 
+  _triggerVehicleSwerve(v, projectileType, momentum = 2.5) {
+    if (v.swerveState === 'crashed') return;
+    const crossToOtherLane = Math.random() < 0.65;
+    const latDir = crossToOtherLane ? -v.laneSign : v.laneSign;
+    v.swerveState = 'swerving';
+    v.swerveDir = latDir;
+
+    if (projectileType === 'egg') {
+      v.swerveStyle = 'blind';
+      v.latVel = latDir * (4.4 + Math.random() * 2.0);
+      v.swerveYawVel = -latDir * v.travelDir * 0.85;
+      v.swerveTimer = 2.6;
+    } else if (projectileType === 'balloon') {
+      v.swerveStyle = 'hydroplane';
+      v.latVel = latDir * (5.2 + Math.random() * 2.2);
+      v.swerveYawVel = -latDir * v.travelDir * 1.15;
+      v.swerveTimer = 3.1;
+    } else if (projectileType === 'watermelon') {
+      v.swerveStyle = 'heavy';
+      v.latVel = latDir * (5.8 + Math.min(2.4, momentum * 0.08));
+      v.swerveYawVel = -latDir * v.travelDir * 1.35;
+      v.swerveTimer = 2.3;
+      v.speed *= 0.72;
+    } else {
+      v.swerveStyle = 'normal';
+      v.latVel = latDir * (4.2 + Math.random() * 2.0);
+      v.swerveYawVel = -latDir * v.travelDir * 0.75;
+      v.swerveTimer = 2.2;
+    }
+  }
+
+  _triggerVehicleCrash(v, other = null, isCurb = false) {
+    if (v.swerveState === 'crashed') return;
+    v.swerveState = 'crashed';
+    v.crashTimer = isCurb ? 3.8 : 4.2;
+    v.latVel = 0;
+    v.swerveYawVel = 0;
+    v.speed *= 0.25;
+    v.crashPitch = 0.14;
+    v.smokeTimer = Math.max(v.smokeTimer, isCurb ? 3.8 : 4.2);
+    v.suspVel -= 4.2;
+    v.swerveYaw += (Math.random() < 0.5 ? 1 : -1) * 0.45;
+
+    sound.playCarCrash(isCurb ? 0.75 : 0.9);
+    if (!isCurb) sound.playCarHorn();
+
+    const impactPos = other
+      ? v.mesh.group.position.clone().lerp(other.mesh.group.position, 0.5)
+      : v.mesh.group.position.clone();
+
+    this.effects.spawnExplosion(impactPos, isCurb ? 0xf59e0b : 0xff9f1c, isCurb ? 14 : 20);
+    this.effects.spawnSmoke(impactPos, 0x94a3b8, 4);
+
+    this.combo += 1;
+    const mult = Math.min(8, 1 + Math.floor((this.combo - 1) / 2));
+    const baseCrash = isCurb ? 180 : 250;
+    const pts = baseCrash * mult;
+    this.score += pts;
+    const label = isCurb
+      ? '💥 ¡CONTRA EL CORDÓN!'
+      : other && other.swerveState !== 'normal'
+        ? '💥 ¡CHOQUE EN CADENA!'
+        : '💥 ¡CHOQUE!';
+    this.effects.spawnPopup(impactPos, `+${pts} ${label}`, '#fb923c');
+
+    if (other && other.swerveState !== 'crashed' && !other.spec.isPolice) {
+      if (other.travelDir !== v.travelDir || Math.abs(v.latVel) > 4.2) {
+        other.swerveState = 'crashed';
+        other.crashTimer = 4.0;
+        other.latVel = 0;
+        other.swerveYawVel = 0;
+        other.speed *= 0.25;
+        other.crashPitch = -0.12;
+        other.swerveYaw += (Math.random() < 0.5 ? 1 : -1) * 0.4;
+        other.smokeTimer = Math.max(other.smokeTimer, 4.0);
+        other.suspVel -= 3.8;
+      } else {
+        this._triggerVehicleSwerve(other, 'tomato', 4.0);
+      }
+    }
+    this._emitState();
+  }
+
   _handleTomatoVehicleHit(info) {
-    const { vehicle: v, worldPos, intensity01, travelDist, force01, impactSpeed, isRoofDrop, batted, sweetSpot } = info;
-    sound.playTomatoSplat(intensity01, true);
+    const {
+      vehicle: v,
+      vehicleIndex,
+      localHit,
+      localNormal,
+      worldPos,
+      intensity01,
+      travelDist,
+      force01,
+      impactSpeed,
+      momentum = 2.5,
+      isRoofDrop,
+      batted,
+      sweetSpot,
+      projectileType = 'tomato'
+    } = info;
+    const projSpec = PROJECTILES[projectileType] || PROJECTILES.tomato;
+    sound.playProjectileImpact(projectileType, intensity01, true);
 
     if (v.spec.isPolice) {
-      if (!v.resolved) {
+      if (!v.resolved && this.options.police) {
         this._triggerPoliceSpotted(
           v,
-          batted ? '🚔 ¡Le bateaste un tomate a la policía!' : '🚔 ¡Le tiraste un tomate a la policía!'
+          batted ? '🚔 ¡Le bateaste un proyectil a la policía!' : '🚔 ¡Le tiraste un proyectil a la policía!'
         );
       }
       return;
     }
 
+    // Visual impact reaction on every non-police vehicle (splats, wipers, wet drips, watermelon dent/smoke)
+    applyVehicleImpactVisual(v, projectileType, localHit, localNormal, intensity01);
+    v.suspVel = (v.suspVel || 0) - THREE.MathUtils.clamp(momentum * 0.14, 0.8, 5.2);
+
+    if (this.mode === 'red-only' && !v.spec.isRed && !v.spec.isBonus) {
+      v.wobble = 0.68;
+      sound.playCarHorn();
+      sound.playWrong();
+      this.combo = 0;
+      this.lives = Math.max(0, this.lives - 1);
+      this.effects.spawnPopup(worldPos, '❌ ¡CIVIL!', '#fb7185');
+      this.setBanner('🎯 ¡Solo autos ROJOS! No toques civiles (-1 vida)', 2.4);
+      if (this.lives <= 0) this._endGame();
+      this._emitState();
+      return;
+    }
+
+    if (this.mode === 'chaos') {
+      if (v.spec.isRed || v.spec.isBonus) {
+        if (v.explodeFuse > 0) {
+          this._destroyVehicle(vehicleIndex, worldPos, 0, '#fde047', true, '🔥 ¡BOOM!');
+          return;
+        }
+        this.combo += 1;
+        const mult = Math.min(8, 1 + Math.floor((this.combo - 1) / 2));
+        let bonus = 0;
+        let tag = projSpec.tag || '🔥 ¡BOOM!';
+        if (batted) {
+          bonus += sweetSpot ? 200 : 120;
+          tag = sweetSpot && (travelDist >= 16 || force01 >= 0.72) ? '¡JONRÓN!' : '¡BATEADO!';
+        } else if (isRoofDrop) {
+          bonus += 60;
+        } else if (travelDist >= 17.5) {
+          bonus += 50;
+        } else if (force01 >= 0.74 || impactSpeed >= 18) {
+          bonus += 40;
+        }
+        const pts = Math.round(v.spec.points * projSpec.scoreMult) * mult + bonus;
+        this.score += pts;
+        const color = batted ? '#fde047' : v.spec.isBonus ? '#fde047' : projSpec.popupColor;
+        this.effects.spawnPopup(worldPos, `+${pts} ${tag}`, color);
+        v.wobble = 1.0;
+        v.explodeFuse = 0.36;
+        this._advanceRoundIfNeeded();
+        this._emitState();
+        return;
+      }
+
+      // Non-red, non-gold vehicles in Chaos: honk, screech, show projectile reaction, and swerve into crashes!
+      v.tomatoHits += 1;
+      sound.playCarHorn();
+      sound.playTireScreech(0.55);
+      v.wobble = THREE.MathUtils.clamp((batted ? 0.9 : 0.6) + intensity01 * 0.4 + projSpec.wobbleBonus, 0.35, 1.3);
+
+      this.combo += 1;
+      const mult = Math.min(8, 1 + Math.floor((this.combo - 1) / 2));
+      let bonus = 0;
+      let tag = projSpec.tag;
+      if (batted) {
+        bonus += sweetSpot ? 200 : 120;
+        tag = sweetSpot && (travelDist >= 16 || force01 >= 0.72) ? '¡JONRÓN!' : '¡BATEADO!';
+      } else if (isRoofDrop) {
+        bonus += 60;
+      } else if (travelDist >= 17.5) {
+        bonus += 50;
+      } else if (force01 >= 0.74 || impactSpeed >= 18) {
+        bonus += 40;
+      }
+      if (!tag) {
+        tag =
+          projectileType === 'egg'
+            ? '🥚 ¡CIEGO!'
+            : projectileType === 'balloon'
+              ? '🎈 ¡EMPAPADO!'
+              : projectileType === 'watermelon'
+                ? '🍉 ¡ABOLLADO!'
+                : '🍅 ¡VOLANTAZO!';
+      }
+      const pts = Math.round((v.tomatoHits === 1 ? v.spec.points : 70) * projSpec.scoreMult) * mult + bonus;
+      this.score += pts;
+      this.effects.spawnPopup(worldPos, `+${pts} ${tag}`, batted ? '#fde047' : projSpec.popupColor);
+      this._triggerVehicleSwerve(v, projectileType, momentum);
+      if (v.tomatoHits === 1) {
+        this._advanceRoundIfNeeded();
+      }
+      this._emitState();
+      return;
+    }
+
     v.tomatoHits += 1;
-    v.wobble = Math.min(1, (batted ? 0.85 : 0.55) + intensity01 * 0.45);
+    v.wobble = THREE.MathUtils.clamp((batted ? 0.85 : 0.55) + intensity01 * 0.45 + projSpec.wobbleBonus, 0.25, 1.2);
     if (v.tomatoHits === 1) {
       sound.playCarHorn();
     }
 
     this.combo += 1;
     const mult = Math.min(5, 1 + Math.floor((this.combo - 1) / 2));
-    const basePts = v.tomatoHits === 1 ? v.spec.points : 70;
+    const baseRaw = v.tomatoHits === 1 ? v.spec.points : 70;
+    const basePts = Math.round(baseRaw * projSpec.scoreMult);
     let bonus = 0;
-    let tag = '';
+    let tag = projSpec.tag;
 
     if (batted) {
       bonus += sweetSpot ? 200 : 120;
-      tag = sweetSpot && (travelDist >= 16 || force01 >= 0.72) ? '¡JONRÓN TOMATERO!' : '¡BATEADO!';
+      tag = sweetSpot && (travelDist >= 16 || force01 >= 0.72) ? '¡JONRÓN!' : '¡BATEADO!';
     } else if (isRoofDrop) {
       bonus += 60;
-      tag = '¡DESDE ARRIBA!';
+      tag = tag || '¡DESDE ARRIBA!';
     } else if (travelDist >= 17.5) {
       bonus += 50;
-      tag = '¡LEJOS!';
+      tag = tag || '¡LEJOS!';
     } else if (force01 >= 0.74 || impactSpeed >= 18) {
       bonus += 40;
-      tag = '¡POTENTE!';
-    } else if (v.tomatoHits >= 2) {
+      tag = tag || '¡POTENTE!';
+    } else if (v.tomatoHits >= 2 && !tag) {
       tag = `¡x${v.tomatoHits} SPLAT!`;
     }
 
     const pts = basePts * mult + bonus;
     this.score += pts;
-    const color = batted ? '#fde047' : v.spec.isBonus ? '#fde047' : tag ? '#fb923c' : '#ff6b6b';
+    const color = batted ? '#fde047' : v.spec.isBonus ? '#fde047' : tag ? projSpec.popupColor : '#ff6b6b';
     this.effects.spawnPopup(worldPos, tag ? `+${pts} ${tag}` : `+${pts}`, color);
 
     if (v.tomatoHits === 1) {
@@ -591,20 +846,18 @@ export class LaLlecaGame {
     this._emitState();
   }
 
-  // Removed _handlePigeonCarHit (pigeons disabled in La Lleca)
-
-  _handleTomatoPedestrianHit({ worldPos }) {
-    sound.playTomatoSplat(0.45, false);
+  _handleTomatoPedestrianHit({ worldPos, projectileType = 'tomato' }) {
+    sound.playProjectileImpact(projectileType, 0.45, false);
     sound.playWrong();
     this.combo = 0;
     this.effects.spawnPopup(worldPos, '¡EY, CUIDADO!', '#fb923c');
-    this.setBanner('🍅 ¡Cuidado con los peatones del puente!', 2.2);
+    this.setBanner('⚠️ ¡Cuidado con los peatones del puente!', 2.2);
     this._emitState();
   }
 
-  _handleTomatoGroundHit({ intensity01 }) {
-    sound.playTomatoSplat(intensity01 * 0.75, false);
-    if (this.combo > 0) {
+  _handleTomatoGroundHit({ intensity01, projectileType = 'tomato' }) {
+    sound.playProjectileImpact(projectileType, intensity01 * 0.75, false);
+    if (this.mode !== 'chaos' && this.combo > 0) {
       this.combo = 0;
       this._emitState();
     }
@@ -646,7 +899,10 @@ export class LaLlecaGame {
     this.spawnTimer -= dt;
     if (this.spawnTimer <= 0) {
       this._spawnVehicle();
-      const baseInterval = Math.max(0.55, 1.45 - (this.round - 1) * 0.11);
+      const baseInterval =
+        this.mode === 'chaos'
+          ? Math.max(0.38, 1.02 - (this.round - 1) * 0.09)
+          : Math.max(0.55, 1.45 - (this.round - 1) * 0.11);
       this.spawnTimer = baseInterval * (0.7 + Math.random() * 0.6);
     }
 
@@ -656,11 +912,18 @@ export class LaLlecaGame {
     // Same-lane traffic spacing (car-following + hard bumper guard so fast cars never overlap slow ones)
     for (let i = 0; i < this.vehicles.length; i++) {
       const v = this.vehicles[i];
+      if (v.swerveState === 'crashed') {
+        v.speed = Math.max(0, v.speed - 14 * dt);
+        v.along += v.travelDir * v.speed * dt;
+        continue;
+      }
+
       let nearestGap = Infinity;
       let leader = null;
       for (let j = 0; j < this.vehicles.length; j++) {
         if (i === j) continue;
         const other = this.vehicles[j];
+        if (other.swerveState === 'crashed' && Math.abs(other.latOffset) > 1.4) continue;
         if (other.laneSign !== v.laneSign || other.travelDir !== v.travelDir) continue;
         const forwardDist = (other.along - v.along) * v.travelDir;
         if (forwardDist > 0) {
@@ -675,7 +938,7 @@ export class LaLlecaGame {
       const safeGap = 3.2;
       const brakeZone = 9.5;
       const patrolCruiseCap =
-        v.spec.isPolice && Math.abs(v.along) < 14.5 && !v.resolved ? 4.6 : v.desiredSpeed;
+        this.options.police && v.spec.isPolice && Math.abs(v.along) < 14.5 && !v.resolved ? 4.6 : v.desiredSpeed;
       if (leader && nearestGap < brakeZone) {
         const t = THREE.MathUtils.clamp((nearestGap - safeGap) / (brakeZone - safeGap), 0, 1);
         const targetSpeed = Math.min(patrolCruiseCap, leader.speed * (0.72 + 0.28 * t));
@@ -699,22 +962,136 @@ export class LaLlecaGame {
 
     for (let i = this.vehicles.length - 1; i >= 0; i--) {
       const v = this.vehicles[i];
-      this.street.streetToWorld(v.along, v.laneSign, 0, v.mesh.group.position);
 
-      // Spin wheels & decay tomato impact wobble
+      // Delayed explosion fuse for red/gold Chaos cars so splat/impact is visible first
+      if (v.explodeFuse > 0) {
+        v.explodeFuse -= dt;
+        if (Math.random() < 0.45) {
+          this.effects.spawnSmoke(v.mesh.group.position, 0xfbbf24, 1);
+        }
+        if (v.explodeFuse <= 0) {
+          this._destroyVehicle(i, v.mesh.group.position.clone(), 0, '#fde047', true);
+          continue;
+        }
+      }
+
+      // Swerve & crash physics
+      if (v.swerveState === 'swerving') {
+        v.swerveTimer -= dt;
+        if (v.swerveStyle === 'blind') {
+          v.latVel += Math.sin(this.elapsed * 9 + v.along) * 7.5 * dt;
+        }
+        v.latOffset += v.latVel * dt;
+        v.swerveYaw += v.swerveYawVel * dt;
+
+        const latDrag = v.swerveStyle === 'hydroplane' ? 0.55 : 1.35;
+        v.latVel *= Math.exp(-latDrag * dt);
+        v.swerveYawVel *= Math.exp(-1.5 * dt);
+
+        v.tireSmokeAcc += dt;
+        if (v.tireSmokeAcc >= 0.09) {
+          v.tireSmokeAcc = 0;
+          this.effects.spawnSmoke(v.mesh.group.position, 0xcbd5e1, 1);
+        }
+
+        const latA = v.laneSign * this.street.laneOffset + v.latOffset;
+        for (let j = 0; j < this.vehicles.length; j++) {
+          if (j === i) continue;
+          const other = this.vehicles[j];
+          if (other.explodeFuse > 0) continue;
+          const latB = other.laneSign * this.street.laneOffset + other.latOffset;
+          if (
+            Math.abs(v.along - other.along) < (v.halfLen + other.halfLen) * 0.88 &&
+            Math.abs(latA - latB) < 1.85
+          ) {
+            this._triggerVehicleCrash(v, other, false);
+            break;
+          }
+        }
+
+        if (v.swerveState === 'swerving') {
+          const maxLat = this.street.laneOffset + 2.35;
+          if (Math.abs(latA) > maxLat) {
+            v.latOffset = Math.sign(latA) * maxLat - v.laneSign * this.street.laneOffset;
+            this._triggerVehicleCrash(v, null, true);
+          } else if (v.swerveTimer <= 0) {
+            v.swerveState = 'normal';
+            v.latVel = 0;
+            v.swerveYawVel = 0;
+          }
+        }
+      } else if (v.swerveState === 'normal' && Math.abs(v.swerveYaw) > 0.002) {
+        v.swerveYaw = THREE.MathUtils.lerp(v.swerveYaw, 0, Math.min(1, dt * 2.5));
+      } else if (v.swerveState === 'crashed') {
+        v.crashTimer -= dt;
+        if (v.crashTimer <= 0.7 && v.crashTimer > 0) {
+          v.mesh.group.scale.setScalar(Math.max(0.05, v.crashTimer / 0.7));
+        }
+        if (v.crashTimer <= 0) {
+          this._disposeVehicleSplats(v);
+          this.vehiclesGroup.remove(v.mesh.group);
+          this.vehicles.splice(i, 1);
+          continue;
+        }
+      }
+
+      this.street.streetToWorld(v.along, v.laneSign, 0, v.mesh.group.position);
+      if (Math.abs(v.latOffset) > 0.001) {
+        v.mesh.group.position.addScaledVector(this.street.right, v.latOffset);
+      }
+
+      v.mesh.group.quaternion.copy(this.street.getHeadingQuaternion(v.travelDir));
+      if (Math.abs(v.swerveYaw) > 0.001) {
+        v.mesh.group.rotateY(v.swerveYaw);
+      }
+
+      // Spin wheels
       const wheelSpin = v.speed * dt * 2.5;
       for (const w of v.mesh.wheels) {
         w.rotation.x += wheelSpin;
       }
+
+      // Spring-damper suspension + impact wobble + dent/crash tilt on bodyGroup (wheels stay grounded!)
+      const springF = -48 * v.suspY - 7.5 * v.suspVel;
+      v.suspVel += springF * dt;
+      v.suspY = THREE.MathUtils.clamp(v.suspY + v.suspVel * dt, -0.22, 0.16);
+
+      let tilt = 0;
       if (v.wobble > 0.001) {
         v.wobble = Math.max(0, v.wobble - dt * 2.8);
-        const tilt = Math.sin(this.elapsed * 34) * v.wobble * 0.14;
-        v.mesh.group.quaternion.copy(this.street.getHeadingQuaternion(v.travelDir));
-        v.mesh.group.rotateZ(tilt);
+        tilt = Math.sin(this.elapsed * 34) * v.wobble * 0.14;
+      }
+      if (v.mesh.bodyGroup) {
+        v.mesh.bodyGroup.position.y = v.suspY;
+        v.mesh.bodyGroup.rotation.z = tilt + v.dentRoll;
+        v.mesh.bodyGroup.rotation.x = v.crashPitch;
+      }
+
+      updateVehicleReactionVisuals(v, dt, this.elapsed);
+
+      if (v.wetTimer > 0) {
+        v.wetTimer = Math.max(0, v.wetTimer - dt);
+        v.wetDripAcc += dt;
+        if (v.wetDripAcc >= 0.11) {
+          v.wetDripAcc = 0;
+          this.effects.spawnWaterDrip(v.mesh.group.position);
+        }
+      }
+
+      if (v.smokeTimer > 0) {
+        v.smokeTimer = Math.max(0, v.smokeTimer - dt);
+        v.smokeAcc += dt;
+        if (v.smokeAcc >= 0.14) {
+          v.smokeAcc = 0;
+          const hp = v.mesh.hoodPos || [0, 1.1, 1.5];
+          _vHood.set(hp[0], hp[1], hp[2]);
+          v.mesh.group.localToWorld(_vHood);
+          this.effects.spawnSmoke(_vHood, 0xe2e8f0, 1);
+        }
       }
 
       // Police cruiser AI (active scan, slowdown, siren alert, and crouch detection)
-      if (v.spec.isPolice && v.mesh.policeExtras) {
+      if (this.options.police && v.spec.isPolice && v.mesh.policeExtras) {
         const pe = v.mesh.policeExtras;
         const flash = Math.floor(this.elapsed * 9) % 2 === 0;
         pe.redMat.color.setHex(flash ? 0xff1e33 : 0x33050a);
@@ -761,9 +1138,6 @@ export class LaLlecaGame {
             sound.playStealthOk();
             this.effects.spawnPopup(v.mesh.group.position.clone(), '+150 SIGILO', '#4ade80');
             this.setBanner('🛡️ ¡Bien escondido! +150 pts', 2.0);
-            if (this.mode === 'police-stealth') {
-              this._advanceRoundIfNeeded();
-            }
             this._emitState();
           }
           v.inScanZone = false;
@@ -780,7 +1154,7 @@ export class LaLlecaGame {
       }
     }
 
-    // Step flying tomatoes & continuous collision with vehicles, pedestrians & street
+    // Step flying projectiles & continuous collision with vehicles, pedestrians & street
     this.tomatoes.update(dt, {
       vehicles: this.vehicles,
       pedestrians: this.street.pedestrians?.active ? this.street.pedestrians.pedestrians : [],
@@ -790,8 +1164,10 @@ export class LaLlecaGame {
       onGroundHit: (info) => this._handleTomatoGroundHit(info)
     });
 
-    this.policeDanger = THREE.MathUtils.lerp(this.policeDanger, Math.min(1, maxDanger), 0.25);
-    if (maxPoliceProx > 0.05) {
+    this.policeDanger = this.options.police
+      ? THREE.MathUtils.lerp(this.policeDanger, Math.min(1, maxDanger), 0.25)
+      : Math.max(0, this.policeDanger - dt * 2.5);
+    if (this.options.police && maxPoliceProx > 0.05) {
       sound.tickSiren(dt, maxPoliceProx);
     }
 
@@ -800,9 +1176,14 @@ export class LaLlecaGame {
   }
 
   getState() {
+    const nextSpec = PROJECTILES[this.nextProjectile] || PROJECTILES.tomato;
     return {
       mode: this.mode,
       modeLabel: MODES[this.mode].label,
+      options: { ...this.options },
+      hasLives: this.hasLives,
+      nextProjectile: nextSpec.id,
+      nextProjectileSpec: nextSpec,
       score: this.score,
       combo: this.combo,
       lives: this.lives,

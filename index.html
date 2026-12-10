@@ -26,43 +26,27 @@
       </div>
 
       <div class="modes-grid">
-        <button class="mode-card" data-mode="red-only" type="button">
-          <span class="m-ico">🎯</span>
+        <button class="mode-card active" data-mode="classic" type="button">
+          <span class="m-ico">🍅</span>
           <span class="m-txt">
-            <strong>Solo Autos Rojos</strong>
-            <small>Dispará a rojos y dorados. No toques los demás.</small>
-          </span>
-        </button>
-
-        <button class="mode-card" data-mode="police-stealth" type="button">
-          <span class="m-ico">🚔</span>
-          <span class="m-txt">
-            <strong>Esconderse de la Policía</strong>
-            <small>Agachate de verdad cuando pasa el patrullero.</small>
+            <strong>Clásico</strong>
+            <small>Arrojá proyectiles a los autos y agachate cuando pasa la policía.</small>
           </span>
         </button>
 
         <button class="mode-card" data-mode="chaos" type="button">
           <span class="m-ico">💥</span>
           <span class="m-txt">
-            <strong>Caos / Combos</strong>
-            <small>Reventá todo lo que pase y multiplicá tu combo.</small>
+            <strong>Caos Total</strong>
+            <small>Tráfico rápido, impactos explosivos y combos x8. ¡Reventá todo!</small>
           </span>
         </button>
 
-        <button class="mode-card active" data-mode="combined" type="button">
-          <span class="m-ico">🔥</span>
+        <button class="mode-card" data-mode="red-only" type="button">
+          <span class="m-ico">🎯</span>
           <span class="m-txt">
-            <strong>Rondas Combinadas</strong>
-            <small>Cazá autos rojos mientras te escondés de la policía.</small>
-          </span>
-        </button>
-
-        <button class="mode-card" data-mode="tomatoes" type="button">
-          <span class="m-ico">🍅</span>
-          <span class="m-txt">
-            <strong>Arrojar Tomates</strong>
-            <small>Agarrá y lanzá con el gesto real de los mandos: velocidad, arco y fuerza.</small>
+            <strong>Solo Rojos</strong>
+            <small>Solo pegale a autos rojos y dorados. Si tocás un civil perdés vida.</small>
           </span>
         </button>
 
@@ -70,10 +54,53 @@
           <span class="m-ico">⚾</span>
           <span class="m-txt">
             <strong>Bate Callejero</strong>
-            <small>Toque rápido para elevar el tomate y batealo hacia los autos según la fuerza del golpe.</small>
+            <small>Elevá el proyectil y batealo hacia los autos para clavar jonrones.</small>
           </span>
         </button>
       </div>
+
+      <!-- Configurable match options -->
+      <section class="config-panel" aria-label="Opciones de partida">
+        <div class="config-head">
+          <strong>⚙️ Personalizá tu partida</strong>
+        </div>
+
+        <div class="config-row">
+          <span class="config-label">🚔 Policía</span>
+          <div class="seg-group" role="group" aria-label="Policía">
+            <button class="seg-btn active" data-police="true" type="button">🚔 Con Policía</button>
+            <button class="seg-btn" data-police="false" type="button">🕊️ Sin Policía</button>
+          </div>
+        </div>
+
+        <div class="config-row">
+          <span class="config-label">🎒 Qué tirar</span>
+          <div class="seg-group" role="group" aria-label="Qué tirar">
+            <button class="seg-btn active" data-arsenal="tomatoes" type="button">🍅 Solo Tomates</button>
+            <button class="seg-btn" data-arsenal="mixed" type="button">🎒 Variado (🍅🥚🎈🍉)</button>
+          </div>
+        </div>
+
+        <div class="config-row config-map-row">
+          <span class="config-label">🗺️ Mapa (VR / 3D)</span>
+          <div class="maps-grid" role="group" aria-label="Selector de mapa 3D">
+            <button class="map-card active" data-map="balcony" type="button">
+              <span class="m-ico">🏙️</span>
+              <span class="m-txt">
+                <strong>Balcón Urbano</strong>
+                <small>Balcón clásico frente a la avenida.</small>
+              </span>
+            </button>
+            <button class="map-card" data-map="puente-illia" type="button">
+              <span class="m-ico">🌉</span>
+              <span class="m-txt">
+                <strong>Puente Dr. Arturo Illia (MdP)</strong>
+                <small>Av. Peralta Ramos · Vista 360° ambos lados + peatones.</small>
+              </span>
+            </button>
+          </div>
+        </div>
+      </section>
 
       <!-- Light Analysis & Recommendations -->
       <section id="light-advisor" class="light-card tone-info" aria-label="Análisis de luminosidad">
@@ -115,23 +142,7 @@
       <section class="launch-group" aria-label="Autos virtuales 3D">
         <div class="group-head">
           <strong>🚗 Autos Virtuales 3D</strong>
-          <span class="status-chip">Elegí el mapa</span>
-        </div>
-        <div class="maps-grid" role="group" aria-label="Selector de mapa 3D">
-          <button class="map-card active" data-map="balcony" type="button">
-            <span class="m-ico">🏙️</span>
-            <span class="m-txt">
-              <strong>Balcón Urbano</strong>
-              <small>Balcón clásico frente a la avenida.</small>
-            </span>
-          </button>
-          <button class="map-card" data-map="puente-illia" type="button">
-            <span class="m-ico">🌉</span>
-            <span class="m-txt">
-              <strong>Puente Dr. Arturo Illia (MdP)</strong>
-              <small>Av. Peralta Ramos · Vista 360° ambos lados + peatones.</small>
-            </span>
-          </button>
+          <span class="status-chip">VR · MR · PC / Celu</span>
         </div>
         <div class="launch-actions">
           <button id="btn-vr" class="btn primary" type="button">🥽 VR Inmersivo (Balcón Urbano / Puente Illia 360°)</button>
@@ -148,7 +159,8 @@
   <div id="desktop-hud" class="desktop-hud hidden">
     <div class="hud-top">
       <div class="hud-left">
-        <span id="d-mode" class="pill accent">Rondas Combinadas</span>
+        <span id="d-mode" class="pill accent">Clásico</span>
+        <span id="d-next-item" class="pill">🍅 Tomate</span>
         <span id="d-score" class="score">0 pts</span>
         <span id="d-combo" class="combo"></span>
       </div>
@@ -162,8 +174,8 @@
     </div>
 
     <div class="hud-mid">
-      <span id="d-crouch" class="pill">Parado · WASD/Flechas: balcón · C/Espacio: agacharte</span>
-      <div class="danger-bar"><div id="d-danger-fill"></div></div>
+      <span id="d-crouch" class="pill">Mantené click y soltá para arrojar · C/Espacio: agacharte</span>
+      <div id="d-danger-wrap" class="danger-bar"><div id="d-danger-fill"></div></div>
       <div id="d-banner" class="banner"></div>
     </div>
 
@@ -181,12 +193,12 @@
     </div>
 
     <div class="hud-bottom">
-      <button class="d-mode-btn" data-mode="red-only" type="button">1 · 🎯 Rojos</button>
-      <button class="d-mode-btn" data-mode="police-stealth" type="button">2 · 🚔 Policía</button>
-      <button class="d-mode-btn" data-mode="chaos" type="button">3 · 💥 Caos</button>
-      <button class="d-mode-btn" data-mode="combined" type="button">4 · 🔥 Rondas</button>
-      <button class="d-mode-btn" data-mode="tomatoes" type="button">5 · 🍅 Tomates</button>
-      <button class="d-mode-btn" data-mode="baseball" type="button">6 · ⚾ Bate</button>
+      <button class="d-mode-btn active" data-mode="classic" type="button">1 · 🍅 Clásico</button>
+      <button class="d-mode-btn" data-mode="chaos" type="button">2 · 💥 Caos</button>
+      <button class="d-mode-btn" data-mode="red-only" type="button">3 · 🎯 Rojos</button>
+      <button class="d-mode-btn" data-mode="baseball" type="button">4 · ⚾ Bate</button>
+      <button id="d-toggle-police" class="opt-toggle-btn is-on" type="button">🚔 Policía: SÍ</button>
+      <button id="d-toggle-arsenal" class="opt-toggle-btn" type="button">🍅 Solo Tomates</button>
     </div>
   </div>
 
