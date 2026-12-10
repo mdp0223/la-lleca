@@ -2012,6 +2012,17 @@ let activeSharedMap = null;
   }
 
   try {
+    const permMod = await import(/* @vite-ignore */ '/shared/xr-permissions.js');
+    permMod.mountPermissionsButton({
+      gameId: 'la-lleca',
+      gameTitle: 'La Lleca',
+      anchorSelector: '#menu-overlay a.back-hub'
+    });
+  } catch (err) {
+    console.warn('[la-lleca] Sin panel de permisos:', err?.message || err);
+  }
+
+  try {
     const kitMod = await import(/* @vite-ignore */ '/shared/xr-kit.js');
     xrKit = kitMod.createSharedXRExperience(THREE, {
       renderer,
