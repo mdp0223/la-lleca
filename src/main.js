@@ -70,6 +70,7 @@ scene.add(sun);
 const street = new StreetSystem(scene, { renderer, hemiLight, sun });
 const hud = new XRHud(scene);
 const game = new LaLlecaGame(scene, street, hud);
+let xrKit = null;
 
 // Shared Camera AI state
 const aiState = {
@@ -724,9 +725,18 @@ function buildController(index) {
     ctrl.userData.connected = true;
     ctrl.userData.gamepad = e.data.gamepad || null;
     ctrl.userData.handedness = e.data.handedness || null;
+    ctrl.userData.isHand = Boolean(e.data.hand);
     ctrl.userData.hasGrip = Boolean(e.data.gripSpace && !e.data.hand);
     tracker.reset();
     batTracker.reset();
+
+    if (ctrl.userData.isHand) {
+      barrel.visible = false;
+      laser.visible = false;
+      reticle.visible = false;
+      hideHeldAndReadyMeshes();
+      batMesh.visible = false;
+    }
 
     if (ctrl.userData.hasGrip) {
       grip.add(tomatoHolder);
@@ -743,6 +753,7 @@ function buildController(index) {
     ctrl.userData.connected = false;
     ctrl.userData.gamepad = null;
     ctrl.userData.handedness = null;
+    ctrl.userData.isHand = false;
     ctrl.userData.hasGrip = false;
     tracker.reset();
     batTracker.reset();
@@ -752,6 +763,7 @@ function buildController(index) {
   });
 
   ctrl.addEventListener('squeezestart', () => {
+    if (xrKit?.menu?.isOpen) return;
     if (isBatController(ctrl)) {
       // Quick self-toss option if holding bat with grip too
       const side = batHand === 'right' ? -1 : 1;
@@ -770,6 +782,7 @@ function buildController(index) {
   });
 
   ctrl.addEventListener('selectstart', () => {
+    if (xrKit?.menu?.isOpen) return;
     tempMatrix.identity().extractRotation(ctrl.matrixWorld);
     raycaster.ray.origin.setFromMatrixPosition(ctrl.matrixWorld);
     raycaster.ray.direction.set(0, 0, -1).applyMatrix4(tempMatrix);
@@ -872,12 +885,15 @@ checkXR();
 async function startXR(sessionMode, kind = 'virtual') {
   if (!navigator.xr) return;
   try {
-    const session = await navigator.xr.requestSession(sessionMode, {
-      optionalFeatures:
-        sessionMode === 'immersive-ar'
-          ? ['local-floor', 'bounded-floor', 'hand-tracking', 'light-estimation']
-          : ['local-floor', 'bounded-floor', 'hand-tracking']
-    });
+    const sessionInit = xrKit?.buildXRSessionInit
+      ? xrKit.buildXRSessionInit(sessionMode)
+      : {
+          optionalFeatures:
+            sessionMode === 'immersive-ar'
+              ? ['local-floor', 'bounded-floor', 'hand-tracking', 'light-estimation', 'plane-detection', 'depth-sensing', 'layers']
+              : ['local-floor', 'bounded-floor', 'hand-tracking', 'layers']
+        };
+    const session = await navigator.xr.requestSession(sessionMode, sessionInit);
     currentSession = session;
     xrLightProbe = null;
     mrLightMonitor.reset();
@@ -932,6 +948,7 @@ async function startXR(sessionMode, kind = 'virtual') {
       applySelectedMap(false);
       hud.setVisible(false);
       cameraXR.stop();
+      xrKit?.onSessionEnd?.();
 
       if (pendingFallback2DMode) {
         const nextPending = pendingFallback2DMode;
@@ -950,6 +967,7 @@ async function startXR(sessionMode, kind = 'virtual') {
     if (typeof renderer.xr.setFoveation === 'function') {
       renderer.xr.setFoveation(1);
     }
+    await xrKit?.onSessionStart?.(session, isMRSession);
 
     if (kind === 'camera-ai') {
       cameraXR.start({
@@ -1352,12 +1370,216 @@ window.addEventListener('resize', () => {
 
 // Main loop
 const clock = new THREE.Clock();
+// Dedicated Hand-Tracking Gameplay Rig (visible held projectiles + hand-held baseball bat + HUD poke)
+const handBatHolder = new THREE.Group();
+scene.add(handBatHolder);
+const handBatMesh = createBaseballBatMesh({ alignGrip: true });
+handBatMesh.visible = false;
+handBatHolder.add(handBatMesh);
+const handBatTracker = new BaseballBatTracker();
+const handBatHandlePos = new THREE.Vector3();
+const handBatTipPos = new THREE.Vector3();
+const handHeldState = {
+  left: { holding: false, type: 'tomato', holder: null, meshes: {} },
+  right: { holding: false, type: 'tomato', holder: null, meshes: {} }
+};
+const handHudPokeLatch = { left: null, right: null };
+const handTmpLocal = new THREE.Vector3();
+const handTmpFwd = new THREE.Vector3(0, 0, -1);
+
+for (const side of ['left', 'right']) {
+  const grp = new THREE.Group();
+  scene.add(grp);
+  handHeldState[side].holder = grp;
+  for (const pType of MIXED_PROJECTILE_POOL) {
+    const pm = createProjectileMesh(pType, { scale: 1.0 });
+    pm.visible = false;
+    grp.add(pm);
+    handHeldState[side].meshes[pType] = pm;
+  }
+}
+
+function triggerHudMeshAction(btnMesh) {
+  if (!btnMesh) return false;
+  const act = btnMesh.userData?.hudAction;
+  if (act === 'action:hide-hud') {
+    hud.setUserHidden(true);
+    xrKit?.audio?.playUi?.('close', btnMesh.position);
+    return true;
+  }
+  if (act === 'action:exit') {
+    xrKit?.audio?.playUi?.('close', btnMesh.position);
+    if (currentSession) currentSession.end().catch(() => {});
+    return true;
+  }
+  if (act === 'action:calibrate' && xrModeKind === 'virtual') {
+    game.startCalibration(headWorldPos.y);
+    xrKit?.audio?.playUi?.('confirm', btnMesh.position);
+    return true;
+  }
+  const fakeRay = new THREE.Raycaster();
+  btnMesh.getWorldPosition(fakeRay.ray.origin);
+  fakeRay.ray.origin.z += 0.25;
+  fakeRay.ray.direction.set(0, 0, -1);
+  const res = xrModeKind === 'camera-ai' ? cameraXR.handleShot(fakeRay) : game.handleShot(fakeRay);
+  if (res.ui) {
+    const eng = getActiveXREngine();
+    selectedMode = eng.mode;
+    selectedOptions = { ...eng.options };
+    syncMenuOptionButtons();
+  }
+  xrKit?.audio?.playUi?.('poke', btnMesh.position);
+  return true;
+}
+
+function updateHandGameplay(hands, dt, nowSec, hitMeshes) {
+  if (!hands) return null;
+  let hovered = null;
+  const tomatoMode = isXRTomatoModeActive();
+  const baseballMode = isXRBaseballModeActive();
+  const eng = getActiveXREngine();
+  const uiMeshes = hud.group.visible ? hud.getInteractiveMeshes() : [];
+
+  let batControlledByHand = false;
+  const domSide = hands[batHand]?.active ? batHand : (hands.right.active ? 'right' : hands.left.active ? 'left' : null);
+
+  for (const side of ['left', 'right']) {
+    const h = hands[side];
+    const hState = handHeldState[side];
+    if (!h?.active) {
+      if (hState.holding) {
+        hState.holding = false;
+        for (const m of Object.values(hState.meshes)) m.visible = false;
+      }
+      handHudPokeLatch[side] = null;
+      continue;
+    }
+
+    // 1. Direct index-finger poke on XRHud buttons
+    let pokedBtn = null;
+    for (const btn of uiMeshes) {
+      handTmpLocal.copy(h.indexTipPos);
+      btn.worldToLocal(handTmpLocal);
+      const halfW = (btn.geometry.parameters?.width || 0.24) * 0.52;
+      const halfH = (btn.geometry.parameters?.height || 0.085) * 0.56;
+      if (Math.abs(handTmpLocal.x) <= halfW && Math.abs(handTmpLocal.y) <= halfH) {
+        if (handTmpLocal.z > -0.04 && handTmpLocal.z < 0.14) {
+          hands.setPokeProximity(side, 1 - Math.max(0, handTmpLocal.z) / 0.14);
+        }
+        if (handTmpLocal.z > -0.028 && handTmpLocal.z < 0.025) {
+          pokedBtn = btn;
+          hovered = btn;
+          if (handHudPokeLatch[side] !== btn) {
+            handHudPokeLatch[side] = btn;
+            triggerHudMeshAction(btn);
+          }
+          break;
+        }
+      }
+    }
+    if (!pokedBtn) handHudPokeLatch[side] = null;
+
+    // 2. Pinch-ray hover & click on XRHud buttons
+    let hoveringHud = Boolean(pokedBtn);
+    if (!hoveringHud && uiMeshes.length && !h.gripping) {
+      raycaster.ray.copy(h.aimRay);
+      const uiHits = raycaster.intersectObjects(uiMeshes, false);
+      if (uiHits.length > 0) {
+        hoveringHud = true;
+        hovered = uiHits[0].object;
+        hands.setRayHit(side, uiHits[0].distance, uiHits[0].point);
+        if (h.pinchJustStarted) {
+          triggerHudMeshAction(uiHits[0].object);
+          continue;
+        }
+      }
+    }
+
+    // 3. Baseball bat hand
+    if (baseballMode && side === domSide) {
+      batControlledByHand = true;
+      handBatMesh.visible = true;
+      handBatHolder.position.copy(h.palmPos);
+      handBatHolder.quaternion.copy(h.wristQuat);
+      handBatHolder.updateMatrixWorld(true);
+      handBatMesh.userData.handleMarker.getWorldPosition(handBatHandlePos);
+      handBatMesh.userData.tipMarker.getWorldPosition(handBatTipPos);
+      handBatTracker.sample(handBatHandlePos, handBatTipPos, nowSec);
+      if (handBatTracker.liveTipSpeed > 5.8) {
+        xrKit?.audio?.playWhoosh?.(handBatTipPos, 1.4);
+      }
+      if (xrModeKind === 'camera-ai') cameraXR.processBatSwing(handBatTracker, tempHeadFwd);
+      else game.processBatSwing(handBatTracker, tempHeadFwd);
+      continue;
+    }
+
+    // 4. Tomato / Projectile throw hand (grip fist or pinch grab, release to throw with real velocity)
+    const isTomatoHand = tomatoMode || (baseballMode && side !== domSide);
+    if (isTomatoHand && !hoveringHud) {
+      const grabbing = h.gripping || h.pinching;
+      if (grabbing && !hState.holding && !eng.gameOver) {
+        const grabbedType = eng.consumeNextProjectile();
+        hState.holding = true;
+        hState.type = grabbedType;
+        for (const [k, m] of Object.entries(hState.meshes)) m.visible = k === grabbedType;
+        xrKit?.audio?.playUi?.('click', h.palmPos);
+      } else if (!grabbing && hState.holding) {
+        hState.holding = false;
+        for (const m of Object.values(hState.meshes)) m.visible = false;
+        const vel = h.getThrowVelocity();
+        const speed = vel.length();
+        const isQuick = speed < 1.35;
+        if (baseballMode && isQuick) {
+          const offsetSide = batHand === 'right' ? -1 : 1;
+          if (xrModeKind === 'camera-ai') cameraXR.popTomatoForBat(headWorldPos, headWorldQuat, offsetSide, h.palmPos);
+          else game.popTomatoForBat(headWorldPos, headWorldQuat, offsetSide, h.palmPos);
+        } else {
+          if (speed < 1.2) {
+            handTmpFwd.set(0, 0.2, -1).applyQuaternion(headWorldQuat).normalize().multiplyScalar(8.5);
+            vel.copy(handTmpFwd);
+          }
+          const meta = {
+            projectileType: hState.type,
+            force01: THREE.MathUtils.clamp((vel.length() - 2) / 14, 0.15, 1),
+            wasQuickTap: isQuick
+          };
+          if (xrModeKind === 'camera-ai') cameraXR.throwTomato(h.palmPos.clone(), vel, h.angularVelocity.clone(), meta);
+          else game.throwTomato(h.palmPos.clone(), vel, h.angularVelocity.clone(), meta);
+        }
+      }
+      if (hState.holding) {
+        hState.holder.position.copy(h.palmPos);
+        hState.holder.quaternion.copy(h.palmQuat);
+      }
+      continue;
+    }
+
+    // 5. Fallback / Shoot or Calibration ray via finger-gun or pinch
+    if (!hoveringHud && (h.pinchJustStarted || h.fingerGunFire)) {
+      raycaster.ray.copy(h.aimRay);
+      const carHits = raycaster.intersectObjects(hitMeshes, false);
+      if (carHits.length > 0) hands.setRayHit(side, carHits[0].distance, carHits[0].point);
+      if (xrModeKind === 'camera-ai') cameraXR.handleShot(raycaster);
+      else game.handleShot(raycaster);
+    }
+  }
+
+  if (!batControlledByHand) {
+    handBatMesh.visible = false;
+    handBatTracker.reset();
+  }
+  return hovered;
+}
+
 renderer.setAnimationLoop((_t, xrFrame) => {
   const dt = Math.min(0.05, clock.getDelta());
   const isXR = renderer.xr.isPresenting;
 
   if (isXR) {
     const xrCam = renderer.xr.getCamera();
+    const refSpace = renderer.xr.getReferenceSpace();
+    const xrState = xrKit?.update?.(xrFrame, refSpace, dt, controllers);
+
     if (sharedMapApi?.updateSharedMapCalibrationVR(currentSession, dt, { camera: xrCam })) {
       renderer.render(scene, camera);
       return;
@@ -1371,9 +1593,15 @@ renderer.setAnimationLoop((_t, xrFrame) => {
     const nowMs = performance.now();
     const nowSec = nowMs * 0.001;
     tempHeadFwd.set(0, 0, -1).applyQuaternion(headWorldQuat).normalize();
+    let locoMotion01 = 0;
+
+    if (!xrState?.menuState?.open) {
+      hoveredHudBtn = updateHandGameplay(xrKit?.hands, dt, nowSec, hitMeshes);
+    }
 
     for (const ctrl of controllers) {
       const ud = ctrl.userData;
+      if (ud.isHand || xrState?.menuState?.open) continue;
       const gp = ud.gamepad;
       const isLeftHand = ud.handedness === 'left' || (!ud.handedness && ud.index === 0);
       const isBatHand = baseballMode && isBatController(ctrl);
@@ -1496,11 +1724,13 @@ renderer.setAnimationLoop((_t, xrFrame) => {
               bounds.minZ,
               bounds.maxZ
             );
+            locoMotion01 = Math.max(locoMotion01, Math.min(1, Math.hypot(axX, axY)));
           }
         } else if (!isMRSession && !isLeft && street.getMapConfig().canLook360) {
           // Right thumbstick smooth turn on 360° bridge map
           if (Math.abs(axX) > 0.22) {
             playerRig.rotation.y -= axX * 1.9 * dt;
+            locoMotion01 = Math.max(locoMotion01, Math.min(1, Math.abs(axX) * 0.85));
           }
         } else if (isMRSession && game.calStep > 0 && (Math.abs(axX) > 0.35 || Math.abs(axY) > 0.35)) {
           // MR street alignment nudge only during active calibration so stick bumps never shift the world!
@@ -1569,6 +1799,7 @@ renderer.setAnimationLoop((_t, xrFrame) => {
     }
     // Keep playerRig anchored to real floor Y=0 at all times
     playerRig.position.y = 0;
+    xrKit?.vignette?.update?.(dt, locoMotion01);
     xrFramesSeen += 1;
     if (xrFramesSeen === 45 && !xrFloorWarned && headWorldPos.y < 0.35 && xrModeKind === 'virtual') {
       xrFloorWarned = true;
@@ -1771,5 +2002,78 @@ let activeSharedMap = null;
     }
   } catch (err) {
     console.warn('[la-lleca] Sin mapas compartidos:', err?.message || err);
+  }
+
+  try {
+    const kitMod = await import(/* @vite-ignore */ '/shared/xr-kit.js');
+    xrKit = kitMod.createSharedXRExperience(THREE, {
+      renderer,
+      scene,
+      camera,
+      playerRig,
+      gameId: 'la-lleca',
+      gameTitle: 'La Lleca',
+      environment: 'street',
+      handTheme: 'tactical',
+      directionalLight: sun,
+      hemisphereLight: hemiLight,
+      floorY: 0,
+      enableLocomotion: false,
+      mapLoader: sharedMapApi,
+      extraMenuActions: [
+        {
+          id: 'toggle-street-map',
+          label: '🌉 Balcón ↔ Puente Illia',
+          onClick: () => {
+            selectedMap = selectedMap === 'puente-illia' ? 'balcony' : 'puente-illia';
+            sharedMapApi?.setSelectedMapInStorage?.('');
+            applySelectedMap(isMRSession);
+            syncMapLaunchButtons();
+          }
+        },
+        {
+          id: 'cycle-mode',
+          label: '🎮 Cambiar Modo',
+          onClick: () => {
+            const ids = Object.keys(MODES);
+            const nextId = ids[(ids.indexOf(game.mode) + 1) % ids.length];
+            selectedMode = nextId;
+            selectedOptions = resolveMatchOptions(nextId, selectedOptions);
+            game.start(nextId, { ...selectedOptions });
+            syncMenuOptionButtons();
+          }
+        },
+        {
+          id: 'toggle-hud',
+          label: '👁️ Mostrar / Ocultar HUD',
+          onClick: () => {
+            hud.toggleUserHidden();
+          }
+        }
+      ],
+      onRestart: () => {
+        if (xrModeKind === 'camera-ai') {
+          cameraXR.start({
+            vision: aiState.vision,
+            videoEl: aiState.videoEl,
+            mode: selectedMode,
+            options: { ...selectedOptions }
+          });
+        } else {
+          game.start(selectedMode, { ...selectedOptions });
+        }
+      },
+      onMapChange: (nextMapId) => {
+        selectedMap = nextMapId || 'balcony';
+        applySelectedMap(isMRSession);
+        syncMapLaunchButtons();
+      }
+    });
+    game.setSpatialAudio(xrKit.audio);
+    if (currentSession) {
+      xrKit.onSessionStart(currentSession, isMRSession);
+    }
+  } catch (err) {
+    console.warn('[la-lleca] Sin XR Kit compartido:', err?.message || err);
   }
 })();

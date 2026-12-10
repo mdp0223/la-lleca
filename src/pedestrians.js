@@ -190,8 +190,38 @@ export class PedestrianSystem {
       // Optional brief stop to admire the view
       pauseX: !isJogger && Math.random() < 0.25 ? THREE.MathUtils.randFloat(-5.5, 5.5) : null,
       pauseTimer: 0,
-      pausedOnce: false
+      pausedOnce: false,
+      staggerT: 0,
+      panicT: 0,
+      splatMesh: null
     });
+  }
+
+  reactHit(pedestrian, worldPos = null, projectileType = 'tomato') {
+    if (!pedestrian) return;
+    pedestrian.pauseTimer = 0;
+    pedestrian.pausedOnce = true;
+    pedestrian.staggerT = 0.45;
+    pedestrian.panicT = 3.8;
+    if (!pedestrian.splatMesh && pedestrian.mesh?.body) {
+      const colorMap = {
+        tomato: 0xef4444,
+        egg: 0xfacc15,
+        balloon: 0x38bdf8,
+        watermelon: 0x22c55e
+      };
+      const splat = new THREE.Mesh(
+        new THREE.CircleGeometry(0.14, 10),
+        new THREE.MeshBasicMaterial({ color: colorMap[projectileType] || 0xef4444, side: THREE.DoubleSide })
+      );
+      splat.position.set(0, 1.05, 0.14);
+      pedestrian.mesh.body.add(splat);
+      pedestrian.splatMesh = splat;
+    }
+    if (worldPos && pedestrian.mesh?.group) {
+      const away = pedestrian.mesh.group.position.x - worldPos.x;
+      if (Math.abs(away) > 0.05) pedestrian.dir = away >= 0 ? 1 : -1;
+    }
   }
 
   update(dt, playerPos) {
@@ -226,8 +256,11 @@ export class PedestrianSystem {
         continue;
       }
 
-      // Advance along the bridge
-      p.x += p.dir * p.speed * dt;
+      // Advance along the bridge (with panic sprint if recently hit)
+      if (p.staggerT > 0) p.staggerT = Math.max(0, p.staggerT - dt);
+      if (p.panicT > 0) p.panicT = Math.max(0, p.panicT - dt);
+      const speedMult = p.staggerT > 0 ? 0.35 : p.panicT > 0 ? 1.95 : 1.0;
+      p.x += p.dir * p.speed * speedMult * dt;
 
       // Gently sidestep the player so pedestrians don't walk through the camera
       let targetZ = p.baseZ;
@@ -248,17 +281,24 @@ export class PedestrianSystem {
       const walkYaw = p.dir === 1 ? Math.PI / 2 : -Math.PI / 2;
       p.mesh.group.rotation.y = THREE.MathUtils.lerp(p.mesh.group.rotation.y, walkYaw, Math.min(1, dt * 6));
 
-      // Walking / jogging limb cycle
-      const freq = p.isJogger ? 10.5 : 6.2;
-      const amp = p.isJogger ? 0.72 : 0.45;
+      // Walking / jogging / panic limb cycle
+      const freq = p.panicT > 0 ? 13.5 : p.isJogger ? 10.5 : 6.2;
+      const amp = p.panicT > 0 ? 0.85 : p.isJogger ? 0.72 : 0.45;
       p.phase += dt * freq;
       const swing = Math.sin(p.phase) * amp;
 
       p.mesh.leftLegPivot.rotation.x = swing;
       p.mesh.rightLegPivot.rotation.x = -swing;
-      p.mesh.leftArmPivot.rotation.x = -swing * 0.85;
-      p.mesh.rightArmPivot.rotation.x = swing * 0.85;
-      p.mesh.body.position.y = Math.abs(Math.sin(p.phase)) * (p.isJogger ? 0.06 : 0.025);
+      if (p.panicT > 0) {
+        // Panic arm waving overhead!
+        p.mesh.leftArmPivot.rotation.x = -2.4 + Math.sin(p.phase * 1.6) * 0.65;
+        p.mesh.rightArmPivot.rotation.x = -2.4 - Math.sin(p.phase * 1.6) * 0.65;
+      } else {
+        p.mesh.leftArmPivot.rotation.x = -swing * 0.85;
+        p.mesh.rightArmPivot.rotation.x = swing * 0.85;
+      }
+      p.mesh.body.rotation.x = p.staggerT > 0 ? -0.35 * (p.staggerT / 0.45) : 0;
+      p.mesh.body.position.y = Math.abs(Math.sin(p.phase)) * (p.isJogger || p.panicT > 0 ? 0.06 : 0.025);
 
       // Remove when past the bridge ends
       if (Math.abs(p.x) > this.spanHalf + 1.5) {

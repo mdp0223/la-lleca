@@ -98,7 +98,13 @@ export class LaLlecaGame {
 
     this.spawnTimer = 0.6;
     this.elapsed = 0;
+    this.spatialAudio = null;
+    this._sirenCooldown = 0;
     this.onStateChange = null;
+  }
+
+  setSpatialAudio(spatialAudio) {
+    this.spatialAudio = spatialAudio || null;
   }
 
   start(modeId = this.mode, options = null) {
@@ -239,6 +245,7 @@ export class LaLlecaGame {
       projectileType
     });
     sound.playTomatoWhoosh(isSelfToss ? 0.25 : item.force01);
+    this.spatialAudio?.playWhoosh?.(origin, isSelfToss ? 0.4 : 0.7 + item.force01 * 1.4);
     if (!isSelfToss) {
       this.lastThrow = {
         speedKmh: Math.round(item.launchSpeed * 3.6),
@@ -310,6 +317,7 @@ export class LaLlecaGame {
       exit.exitSpeed = exit.velocity.length();
       this.tomatoes.applyBatHit(t, exit.velocity, exit.hitForce01, exit.sweetSpot);
       sound.playBatCrack(exit.hitForce01, exit.sweetSpot);
+      this.spatialAudio?.playImpact?.('wood', t.pos, Math.max(0.5, exit.hitForce01));
 
       const label = exit.sweetSpot && exit.hitForce01 >= 0.7 ? '💥 ¡PLENO!' : '⚾ ¡BATEADO!';
       this.effects.spawnPopup(t.pos.clone(), label, exit.sweetSpot ? '#fde047' : spec.popupColor);
@@ -647,12 +655,14 @@ export class LaLlecaGame {
     v.suspVel -= 4.2;
     v.swerveYaw += (Math.random() < 0.5 ? 1 : -1) * 0.45;
 
-    sound.playCarCrash(isCurb ? 0.75 : 0.9);
-    if (!isCurb) sound.playCarHorn();
-
     const impactPos = other
       ? v.mesh.group.position.clone().lerp(other.mesh.group.position, 0.5)
       : v.mesh.group.position.clone();
+
+    sound.playCarCrash(isCurb ? 0.75 : 0.9);
+    if (!isCurb) sound.playCarHorn();
+    this.spatialAudio?.playVehicle?.('crash', impactPos);
+    if (!isCurb) this.spatialAudio?.playVehicle?.('horn', impactPos);
 
     this.effects.spawnExplosion(impactPos, isCurb ? 0xf59e0b : 0xff9f1c, isCurb ? 14 : 20);
     this.effects.spawnSmoke(impactPos, 0x94a3b8, 4);
@@ -706,6 +716,11 @@ export class LaLlecaGame {
     } = info;
     const projSpec = PROJECTILES[projectileType] || PROJECTILES.tomato;
     sound.playProjectileImpact(projectileType, intensity01, true);
+    this.spatialAudio?.playImpact?.(
+      projectileType === 'watermelon' ? 'wood' : 'splat',
+      worldPos,
+      Math.max(0.45, intensity01)
+    );
 
     if (v.spec.isPolice) {
       if (!v.resolved && this.options.police) {
@@ -725,6 +740,8 @@ export class LaLlecaGame {
       v.wobble = 0.68;
       sound.playCarHorn();
       sound.playWrong();
+      this.spatialAudio?.playVehicle?.('horn', worldPos);
+      this.spatialAudio?.playUi?.('error', worldPos);
       this.combo = 0;
       this.lives = Math.max(0, this.lives - 1);
       this.effects.spawnPopup(worldPos, '❌ ¡CIVIL!', '#fb7185');
@@ -769,6 +786,8 @@ export class LaLlecaGame {
       v.tomatoHits += 1;
       sound.playCarHorn();
       sound.playTireScreech(0.55);
+      this.spatialAudio?.playVehicle?.('horn', worldPos);
+      this.spatialAudio?.playVehicle?.('brakes', worldPos);
       v.wobble = THREE.MathUtils.clamp((batted ? 0.9 : 0.6) + intensity01 * 0.4 + projSpec.wobbleBonus, 0.35, 1.3);
 
       this.combo += 1;
@@ -810,6 +829,7 @@ export class LaLlecaGame {
     v.wobble = THREE.MathUtils.clamp((batted ? 0.85 : 0.55) + intensity01 * 0.45 + projSpec.wobbleBonus, 0.25, 1.2);
     if (v.tomatoHits === 1) {
       sound.playCarHorn();
+      this.spatialAudio?.playVehicle?.('horn', worldPos);
     }
 
     this.combo += 1;
@@ -846,17 +866,23 @@ export class LaLlecaGame {
     this._emitState();
   }
 
-  _handleTomatoPedestrianHit({ worldPos, projectileType = 'tomato' }) {
+  _handleTomatoPedestrianHit({ pedestrian, worldPos, projectileType = 'tomato' }) {
     sound.playProjectileImpact(projectileType, 0.45, false);
     sound.playWrong();
+    this.spatialAudio?.playImpact?.('splat', worldPos, 0.75);
+    this.spatialAudio?.playUi?.('error', worldPos);
+    this.street?.pedestrians?.reactHit?.(pedestrian, worldPos, projectileType);
     this.combo = 0;
     this.effects.spawnPopup(worldPos, '¡EY, CUIDADO!', '#fb923c');
     this.setBanner('⚠️ ¡Cuidado con los peatones del puente!', 2.2);
     this._emitState();
   }
 
-  _handleTomatoGroundHit({ intensity01, projectileType = 'tomato' }) {
+  _handleTomatoGroundHit({ intensity01, worldPos, projectileType = 'tomato' }) {
     sound.playProjectileImpact(projectileType, intensity01 * 0.75, false);
+    if (worldPos) {
+      this.spatialAudio?.playImpact?.('splat', worldPos, Math.max(0.25, intensity01 * 0.75));
+    }
     if (this.mode !== 'chaos' && this.combo > 0) {
       this.combo = 0;
       this._emitState();
@@ -908,6 +934,7 @@ export class LaLlecaGame {
 
     let maxPoliceProx = 0;
     let maxDanger = 0;
+    let closestPolicePos = null;
 
     // Same-lane traffic spacing (car-following + hard bumper guard so fast cars never overlap slow ones)
     for (let i = 0; i < this.vehicles.length; i++) {
@@ -1102,7 +1129,10 @@ export class LaLlecaGame {
 
         const distAlong = Math.abs(v.along);
         const prox = Math.max(0, 1 - distAlong / 26);
-        if (prox > maxPoliceProx) maxPoliceProx = prox;
+        if (prox > maxPoliceProx) {
+          maxPoliceProx = prox;
+          closestPolicePos = v.mesh.group.position;
+        }
 
         const nowInScan = distAlong < 14.0;
 
@@ -1169,6 +1199,13 @@ export class LaLlecaGame {
       : Math.max(0, this.policeDanger - dt * 2.5);
     if (this.options.police && maxPoliceProx > 0.05) {
       sound.tickSiren(dt, maxPoliceProx);
+      if (this.spatialAudio && closestPolicePos) {
+        this._sirenCooldown -= dt;
+        if (this._sirenCooldown <= 0) {
+          this._sirenCooldown = 0.42;
+          this.spatialAudio.playVehicle('siren', closestPolicePos);
+        }
+      }
     }
 
     this.hud.update(this.getState());

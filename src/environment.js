@@ -80,7 +80,27 @@ export class StreetSystem {
     this._buildCalibrationGuides();
 
     this.syncTransforms();
+    this.studioEnvTex = null;
     this.applyAtmosphere({ isMR: false, isSharedMap: false });
+  }
+
+  _ensureStudioEnvironment() {
+    if (this.studioEnvTex || !this.renderer || typeof THREE.PMREMGenerator !== 'function') return;
+    try {
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      const envScene = new THREE.Scene();
+      envScene.background = new THREE.Color(0x94a8c4);
+      const hemi = new THREE.HemisphereLight(0xdcebff, 0x3b332d, 1.3);
+      envScene.add(hemi);
+      const key = new THREE.DirectionalLight(0xffe7c2, 1.8);
+      key.position.set(5, 8, 4);
+      envScene.add(key);
+      const rim = new THREE.DirectionalLight(0x88b4ff, 0.9);
+      rim.position.set(-4, 5, -6);
+      envScene.add(rim);
+      this.studioEnvTex = pmrem.fromScene(envScene, 0.04).texture;
+      pmrem.dispose();
+    } catch {}
   }
 
   getMapConfig() {
@@ -98,12 +118,19 @@ export class StreetSystem {
     if (isMR) {
       this.scene.background = null;
       this.scene.fog = null;
+      if (this.scene.environment === this.studioEnvTex) {
+        this.scene.environment = null;
+      }
     } else if (isSharedMap) {
       this.scene.background = new THREE.Color(atm.bgHex);
       this.scene.fog = null;
     } else {
       this.scene.background = new THREE.Color(atm.bgHex);
       this.scene.fog = new THREE.Fog(atm.fog, atm.fogNear, atm.fogFar);
+      this._ensureStudioEnvironment();
+      if (!this.scene.environment && this.studioEnvTex) {
+        this.scene.environment = this.studioEnvTex;
+      }
     }
 
     if (this.hemiLight) {
