@@ -1705,26 +1705,33 @@ renderer.setAnimationLoop((_t, xrFrame) => {
         if (xrModeKind === 'camera-ai') {
           if (isLeft) cameraXR.nudgeCalibration(axX, axY, dt);
         } else if (!isMRSession && isLeft) {
-          // VR virtual balcony / bridge smooth locomotion via left thumbstick (head-relative!)
-          if (Math.abs(axX) > 0.18 || Math.abs(axY) > 0.18) {
+          // VR virtual balcony / bridge smooth locomotion via left thumbstick (radial deadzone + curve, head-relative!)
+          const rawLen = Math.hypot(axX, axY);
+          const dz = 0.14;
+          if (rawLen > dz) {
+            const u = Math.min(1, (rawLen - dz) / (1 - dz));
+            const mag = 0.5 * u + 0.5 * u * u;
+            const nx = axX / rawLen;
+            const ny = axY / rawLen;
             const bounds = street.getMapConfig().bounds;
-            const speed = 2.8;
+            const moveMult = xrKit?.getXRPrefs?.()?.moveSpeed || 1.0;
+            const speed = 2.8 * moveMult * mag;
             const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(headWorldQuat);
             fwd.y = 0;
             if (fwd.lengthSq() < 0.01) fwd.set(0, 0, -1);
             fwd.normalize();
             const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
             playerRig.position.x = THREE.MathUtils.clamp(
-              playerRig.position.x + (right.x * axX - fwd.x * axY) * speed * dt,
+              playerRig.position.x + (right.x * nx - fwd.x * ny) * speed * dt,
               bounds.minX,
               bounds.maxX
             );
             playerRig.position.z = THREE.MathUtils.clamp(
-              playerRig.position.z + (right.z * axX - fwd.z * axY) * speed * dt,
+              playerRig.position.z + (right.z * nx - fwd.z * ny) * speed * dt,
               bounds.minZ,
               bounds.maxZ
             );
-            locoMotion01 = Math.max(locoMotion01, Math.min(1, Math.hypot(axX, axY)));
+            locoMotion01 = Math.max(locoMotion01, mag);
           }
         } else if (!isMRSession && !isLeft && street.getMapConfig().canLook360) {
           // Right thumbstick smooth turn on 360° bridge map
