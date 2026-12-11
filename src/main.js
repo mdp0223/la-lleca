@@ -2038,6 +2038,25 @@ let activeSharedMap = null;
       floorY: 0,
       enableLocomotion: false,
       mapLoader: sharedMapApi,
+      onboardingSteps: [
+        {
+          id: 'shoot',
+          title: 'Apuntá y dispará',
+          body: 'Apretá el gatillo del mando o hacé pellizco con la mano.',
+          check: (c) => c.anyTriggerPressed || c.anyPinch
+        },
+        {
+          id: 'duck',
+          title: 'Agachate ante el patrullero',
+          body: 'Cuando suene la sirena, agachate físicamente para cubrirte y sumar +150 pts.',
+          check: (c) => c.headMovedDown
+        },
+        {
+          id: 'menu',
+          title: 'Menú Universal y modos',
+          body: 'Botón Y izquierdo o palma izquierda hacia vos abre Menú, Confort y Mapas.'
+        }
+      ],
       extraMenuActions: [
         {
           id: 'toggle-street-map',
