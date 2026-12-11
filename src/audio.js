@@ -692,6 +692,112 @@ class SoundEngine {
     this._noiseBurst(ctx, now, 0.32 + p * 0.14, 3400, 0.28 + p * 0.16);
   }
 
+  playPedestrianShout() {
+    const ctx = this.ensure();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(220, now);
+    osc.frequency.exponentialRampToValueAtTime(310, now + 0.08);
+    osc.frequency.exponentialRampToValueAtTime(185, now + 0.24);
+
+    filter.type = 'bandpass';
+    filter.Q.setValueAtTime(3.2, now);
+    filter.frequency.setValueAtTime(520, now);
+    filter.frequency.linearRampToValueAtTime(820, now + 0.09);
+    filter.frequency.linearRampToValueAtTime(420, now + 0.24);
+
+    gain.gain.setValueAtTime(0.18, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+
+    osc.connect(filter).connect(gain).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.26);
+  }
+
+  playPedestrianPunchWindup() {
+    const ctx = this.ensure();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(160, now);
+    osc.frequency.exponentialRampToValueAtTime(230, now + 0.13);
+    gain.gain.setValueAtTime(0.12, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.15);
+
+    this._noiseBurst(ctx, now, 0.11, 1400, 0.09);
+  }
+
+  playPlayerPunched() {
+    const ctx = this.ensure();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const bass = ctx.createOscillator();
+    const bGain = ctx.createGain();
+    bass.type = 'sine';
+    bass.frequency.setValueAtTime(155, now);
+    bass.frequency.exponentialRampToValueAtTime(40, now + 0.22);
+    bGain.gain.setValueAtTime(0.34, now);
+    bGain.gain.exponentialRampToValueAtTime(0.001, now + 0.23);
+    bass.connect(bGain).connect(ctx.destination);
+    bass.start(now);
+    bass.stop(now + 0.24);
+
+    const mid = ctx.createOscillator();
+    const mGain = ctx.createGain();
+    mid.type = 'triangle';
+    mid.frequency.setValueAtTime(340, now);
+    mid.frequency.exponentialRampToValueAtTime(95, now + 0.14);
+    mGain.gain.setValueAtTime(0.18, now);
+    mGain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+    mid.connect(mGain).connect(ctx.destination);
+    mid.start(now);
+    mid.stop(now + 0.16);
+
+    this._noiseBurst(ctx, now, 0.09, 2200, 0.28);
+  }
+
+  playPedestrianKO() {
+    const ctx = this.ensure();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const thud = ctx.createOscillator();
+    const tGain = ctx.createGain();
+    thud.type = 'sine';
+    thud.frequency.setValueAtTime(115, now);
+    thud.frequency.exponentialRampToValueAtTime(34, now + 0.28);
+    tGain.gain.setValueAtTime(0.3, now);
+    tGain.gain.exponentialRampToValueAtTime(0.001, now + 0.29);
+    thud.connect(tGain).connect(ctx.destination);
+    thud.start(now);
+    thud.stop(now + 0.3);
+
+    [880, 660, 740, 494].forEach((freq, idx) => {
+      const t0 = now + 0.06 + idx * 0.085;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t0);
+      g.gain.setValueAtTime(0.14, t0);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.11);
+      osc.connect(g).connect(ctx.destination);
+      osc.start(t0);
+      osc.stop(t0 + 0.12);
+    });
+  }
+
   _noiseBurst(ctx, startTime, duration, cutoffHz, volume) {
     const length = Math.max(1, Math.floor(ctx.sampleRate * duration));
     const buffer = ctx.createBuffer(1, length, ctx.sampleRate);

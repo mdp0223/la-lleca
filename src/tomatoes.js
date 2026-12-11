@@ -1481,17 +1481,51 @@ export class TomatoSystem {
         }
       }
 
-      // C. Check pedestrians on Puente Illia (after brief 0.14s launch grace so you don't hit someone touching your elbow)
-      if (!hitHandled && t.age > 0.14 && pedestrians.length > 0) {
+      // C. Check pedestrians on Puente Illia (skip KO; angry attackers can be hit point-blank!)
+      if (!hitHandled && pedestrians.length > 0) {
         for (const p of pedestrians) {
+          if (p.state === 'ko') continue;
+          const isAngry = p.state && p.state !== 'walking';
+          if (!isAngry && (t.age <= 0.14 || (t.isSelfToss && !t.batted))) continue;
+
           const pPos = p.mesh.group.position;
-          const center = _vA.set(pPos.x, pPos.y + 1.05, pPos.z);
-          const hitT = intersectSegmentSphere(t.prevPos, t.pos, center, 0.45);
-          if (hitT !== null) {
-            const worldHit = t.prevPos.clone().lerp(t.pos, hitT);
-            const normal = worldHit.clone().sub(center).normalize();
-            this.spawnSplatBurst(worldHit, normal, 0.5, t.projectileType);
-            onPedestrianHit?.({ pedestrian: p, worldPos: worldHit, projectileType: t.projectileType });
+          const headCenter = _vA.set(pPos.x, pPos.y + 1.48, pPos.z);
+          const headR = isAngry ? 0.32 + spec.hitPadBonus * 0.4 : 0.26;
+          const headHitT = intersectSegmentSphere(t.prevPos, t.pos, headCenter, headR);
+
+          const torsoCenter = _vB.set(pPos.x, pPos.y + 0.95, pPos.z);
+          const torsoR = isAngry ? 0.48 + spec.hitPadBonus * 0.5 : 0.42;
+          const torsoHitT = intersectSegmentSphere(t.prevPos, t.pos, torsoCenter, torsoR);
+
+          let bestT = null;
+          let hitCenter = torsoCenter;
+          let headshot = false;
+          if (headHitT !== null && (torsoHitT === null || headHitT <= torsoHitT)) {
+            bestT = headHitT;
+            hitCenter = headCenter;
+            headshot = true;
+          } else if (torsoHitT !== null) {
+            bestT = torsoHitT;
+            hitCenter = torsoCenter;
+          }
+
+          if (bestT !== null) {
+            const worldHit = t.prevPos.clone().lerp(t.pos, bestT);
+            const normal = worldHit.clone().sub(hitCenter).normalize();
+            const impactSpeed = t.vel.length();
+            const intensity01 = THREE.MathUtils.clamp((impactSpeed - 3.5) / 16, 0.3, 1);
+            this.spawnSplatBurst(worldHit, normal, Math.max(0.5, intensity01), t.projectileType);
+            onPedestrianHit?.({
+              pedestrian: p,
+              worldPos: worldHit,
+              impactSpeed,
+              intensity01,
+              force01: t.force01,
+              batted: t.batted,
+              sweetSpot: t.sweetSpot,
+              projectileType: t.projectileType,
+              headshot
+            });
             this.group.remove(t.mesh);
             this.flying.splice(i, 1);
             hitHandled = true;

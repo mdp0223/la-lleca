@@ -201,8 +201,11 @@ export class XRHud {
       state.round,
       state.crouched ? 1 : 0,
       Math.round(state.policeDanger * 20),
+      Math.round((state.pedestrianThreat || 0) * 15),
+      (state.damageFlash || 0) > 0.08 ? 1 : 0,
       state.banner,
       state.gameOver ? 1 : 0,
+      state.gameOverReason || '',
       state.lastThrow
         ? `${state.lastThrow.kind || ''}:${state.lastThrow.projectileType || ''}:${state.lastThrow.speedKmh}:${state.lastThrow.forcePct}:${state.lastThrow.sweetSpot ? 1 : 0}`
         : ''
@@ -214,15 +217,20 @@ export class XRHud {
     const ctx = this.ctx;
     ctx.clearRect(0, 0, 1024, 256);
 
+    const isAlert =
+      (state.damageFlash || 0) > 0.08 ||
+      state.policeDanger > 0.35 ||
+      (state.pedestrianThreat || 0) > 0.55;
+
     // Background
-    ctx.fillStyle = state.policeDanger > 0.35
+    ctx.fillStyle = isAlert
       ? 'rgba(130, 18, 28, 0.86)'
       : 'rgba(15, 20, 30, 0.82)';
     ctx.beginPath();
     ctx.roundRect(8, 8, 1008, 240, 28);
     ctx.fill();
     ctx.lineWidth = 4;
-    ctx.strokeStyle = state.policeDanger > 0.35 ? '#ff4d6d' : 'rgba(111, 155, 255, 0.55)';
+    ctx.strokeStyle = isAlert ? '#ff4d6d' : 'rgba(111, 155, 255, 0.55)';
     ctx.stroke();
 
     // Top row: Mode | Options | Round | Lives
@@ -253,7 +261,15 @@ export class XRHud {
 
     const nextText = nextSpec ? `${nextSpec.icon} ${nextSpec.label} ${nextSpec.weightLabel || ''}`.trim() : '🍅 Tomate';
     ctx.textAlign = 'right';
-    if (policeOn && state.policeDanger > 0.05 && !state.crouched) {
+    if (policeOn && state.policeDanger > 0.35 && !state.crouched) {
+      ctx.fillStyle = '#fde047';
+      ctx.font = '900 36px system-ui, sans-serif';
+      ctx.fillText('🚔 ¡AGACHATE YA!', 988, 128, 540);
+    } else if ((state.pedestrianThreat || 0) > 0.08) {
+      ctx.fillStyle = '#fb923c';
+      ctx.font = '900 34px system-ui, sans-serif';
+      ctx.fillText('😠 ¡PEATÓN ENOJADO! ¡Tirale!', 988, 128, 540);
+    } else if (policeOn && state.policeDanger > 0.05 && !state.crouched) {
       ctx.fillStyle = '#fde047';
       ctx.font = '900 36px system-ui, sans-serif';
       ctx.fillText('🚔 ¡AGACHATE YA!', 988, 128, 540);
@@ -304,7 +320,7 @@ export class XRHud {
         ? 'Toque rápido eleva y batealo hacia los autos · X (izq): ocultar menú'
         : 'Mantené agarre o gatillo, mové el brazo y soltá · X (izq): ocultar menú';
     const msg = state.gameOver
-      ? `FIN DE LA PARTIDA — ${state.score} pts · Apuntá a "Reiniciar"`
+      ? `${state.gameOverReason || 'FIN DE LA PARTIDA'} — ${state.score} pts · Apuntá a "Reiniciar"`
       : state.banner || defaultHint;
     ctx.fillText(msg, 512, 226, 956);
 
