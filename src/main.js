@@ -42,13 +42,67 @@ const scene = new THREE.Scene();
 const vrSkyColor = new THREE.Color(0x26304c);
 scene.background = vrSkyColor;
 
-const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.1, 360);
+const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.04, 360);
 camera.position.set(0, 1.62, 0.2);
 
 // Player rig allows smooth walking in VR (stick) while keeping 6DoF free in MR!
 const playerRig = new THREE.Group();
 scene.add(playerRig);
 playerRig.add(camera);
+
+const wallFadeMat = new THREE.MeshBasicMaterial({
+  color: 0x05070c,
+  transparent: true,
+  opacity: 0,
+  side: THREE.BackSide,
+  depthTest: false,
+  depthWrite: false
+});
+const wallFadeMesh = new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 8), wallFadeMat);
+wallFadeMesh.renderOrder = 9999;
+wallFadeMesh.frustumCulled = false;
+wallFadeMesh.visible = false;
+scene.add(wallFadeMesh);
+let currentWallClip01 = 0;
+let lastWallWarnMs = 0;
+
+// Comfort-safe radial crimson damage vignette attached to camera (no VR camera shake!)
+const damageVignetteUniforms = {
+  uIntensity: { value: 0 },
+  uInner: { value: 0.42 },
+  uOuter: { value: 0.92 }
+};
+const damageVignetteMat = new THREE.ShaderMaterial({
+  uniforms: damageVignetteUniforms,
+  transparent: true,
+  depthTest: false,
+  depthWrite: false,
+  side: THREE.DoubleSide,
+  vertexShader: `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: `
+    uniform float uIntensity;
+    uniform float uInner;
+    uniform float uOuter;
+    varying vec2 vUv;
+    void main() {
+      float d = length((vUv - 0.5) * 2.0);
+      float mask = smoothstep(uInner, uOuter, d);
+      gl_FragColor = vec4(0.85, 0.06, 0.12, mask * uIntensity);
+    }
+  `
+});
+const damageVignetteMesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), damageVignetteMat);
+damageVignetteMesh.position.set(0, 0, -0.24);
+damageVignetteMesh.renderOrder = 997;
+damageVignetteMesh.frustumCulled = false;
+damageVignetteMesh.visible = false;
+camera.add(damageVignetteMesh);
 
 // Lighting (1 HemisphereLight + 1 DirectionalLight with 1024x1024 shadows)
 const hemiLight = new THREE.HemisphereLight(0xaac4f0, 0x3b3545, 1.2);
@@ -71,6 +125,7 @@ const street = new StreetSystem(scene, { renderer, hemiLight, sun });
 const hud = new XRHud(scene);
 const game = new LaLlecaGame(scene, street, hud);
 let xrKit = null;
+let desktopPunchShake = 0;
 
 // Shared Camera AI state
 const aiState = {
@@ -327,6 +382,7 @@ function applySelectedMap(isMR = false) {
       sharedMapApi.unloadSharedMap(scene);
     }
   }
+  game.syncLivesForEnvironment();
 }
 
 function flipBridgeView() {
@@ -1305,7 +1361,8 @@ game.onStateChange = (s) => {
     dTossBtn.textContent = `${nextSpec.icon} Elevar`;
   }
   dCrouchBtn.classList.toggle('hidden', !policeOn);
-  if (dDangerWrap) dDangerWrap.classList.toggle('hidden', !policeOn);
+  const showThreatBar = policeOn || (s.pedestrianThreat || 0) > 0.05;
+  if (dDangerWrap) dDangerWrap.classList.toggle('hidden', !showThreatBar);
 
   document.querySelectorAll('#desktop-hud .d-mode-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.mode === s.mode);
@@ -1320,7 +1377,13 @@ game.onStateChange = (s) => {
     dToggleArsenal.classList.toggle('is-on', isMixed);
   }
 
-  if (policeOn && s.policeDanger > 0.05 && !s.crouched) {
+  if (policeOn && s.policeDanger > 0.35 && !s.crouched) {
+    dCrouch.textContent = '🚔 ¡AGACHATE! (C / Espacio)';
+    dCrouch.className = 'pill danger';
+  } else if ((s.pedestrianThreat || 0) > 0.05) {
+    dCrouch.textContent = '😠 ¡PEATÓN ENOJADO! Tirale cosas para noquearlo';
+    dCrouch.className = 'pill danger';
+  } else if (policeOn && s.policeDanger > 0.05 && !s.crouched) {
     dCrouch.textContent = '🚔 ¡AGACHATE! (C / Espacio)';
     dCrouch.className = 'pill danger';
   } else if (policeOn && s.crouched) {
@@ -1359,7 +1422,19 @@ game.onStateChange = (s) => {
     dCrouch.className = 'pill';
   }
   dBanner.textContent = s.banner || '';
-  dDanger.style.width = `${policeOn ? Math.round(s.policeDanger * 100) : 0}%`;
+  const dangerPct = Math.round(Math.max(policeOn ? s.policeDanger : 0, s.pedestrianThreat || 0) * 100);
+  dDanger.style.width = `${dangerPct}%`;
+};
+
+game.onPlayerDamaged = () => {
+  if (renderer.xr.isPresenting) {
+    for (const c of controllers) {
+      const act = c.userData?.gamepad?.hapticActuators?.[0];
+      if (act?.pulse) act.pulse(0.95, 140);
+    }
+  } else {
+    desktopPunchShake = 0.24;
+  }
 };
 
 window.addEventListener('resize', () => {
@@ -1721,16 +1796,22 @@ renderer.setAnimationLoop((_t, xrFrame) => {
             if (fwd.lengthSq() < 0.01) fwd.set(0, 0, -1);
             fwd.normalize();
             const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
+            const localHeadX = headWorldPos.x - playerRig.position.x;
+            const localHeadZ = headWorldPos.z - playerRig.position.z;
+            const prevRigX = playerRig.position.x;
+            const prevRigZ = playerRig.position.z;
             playerRig.position.x = THREE.MathUtils.clamp(
               playerRig.position.x + (right.x * nx - fwd.x * ny) * speed * dt,
-              bounds.minX,
-              bounds.maxX
+              bounds.minX - localHeadX,
+              bounds.maxX - localHeadX
             );
             playerRig.position.z = THREE.MathUtils.clamp(
               playerRig.position.z + (right.z * nx - fwd.z * ny) * speed * dt,
-              bounds.minZ,
-              bounds.maxZ
+              bounds.minZ - localHeadZ,
+              bounds.maxZ - localHeadZ
             );
+            headWorldPos.x += playerRig.position.x - prevRigX;
+            headWorldPos.z += playerRig.position.z - prevRigZ;
             locoMotion01 = Math.max(locoMotion01, mag);
           }
         } else if (!isMRSession && !isLeft && street.getMapConfig().canLook360) {
@@ -1806,6 +1887,26 @@ renderer.setAnimationLoop((_t, xrFrame) => {
     }
     // Keep playerRig anchored to real floor Y=0 at all times
     playerRig.position.y = 0;
+    if (!isMRSession && !activeSharedMap && xrModeKind !== 'camera-ai') {
+      playerRig.updateMatrixWorld(true);
+      xrCam.matrixWorld.decompose(headWorldPos, headWorldQuat, headWorldScale);
+      const wallRes = street.resolveHeadWallCollision(headWorldPos, playerRig);
+      if (wallRes.clamped) {
+        playerRig.updateMatrixWorld(true);
+      }
+      const fadeRate = wallRes.wallClip01 > currentWallClip01 ? 16 : 10;
+      currentWallClip01 = THREE.MathUtils.lerp(currentWallClip01, wallRes.wallClip01, Math.min(1, dt * fadeRate));
+      wallFadeMesh.position.copy(headWorldPos);
+      wallFadeMat.opacity = currentWallClip01 * 0.90;
+      wallFadeMesh.visible = wallFadeMat.opacity > 0.015;
+      if (wallRes.wallClip01 > 0.55 && nowMs - lastWallWarnMs > 2500) {
+        lastWallWarnMs = nowMs;
+        game.setBanner('🧱 Pared del balcón · Retrocedé un poco', 1.8);
+      }
+    } else {
+      currentWallClip01 = 0;
+      wallFadeMesh.visible = false;
+    }
     xrKit?.vignette?.update?.(dt, locoMotion01);
     xrFramesSeen += 1;
     if (xrFramesSeen === 45 && !xrFloorWarned && headWorldPos.y < 0.35 && xrModeKind === 'virtual') {
@@ -1843,6 +1944,8 @@ renderer.setAnimationLoop((_t, xrFrame) => {
       game.update(dt, headWorldPos, true, false, headWorldQuat);
     }
   } else if (!camera2D.active) {
+    currentWallClip01 = 0;
+    wallFadeMesh.visible = false;
     // PC / Mobile smooth camera-relative walking along balcony or bridge
     const bounds = street.getMapConfig().bounds;
     const walkSpeed = street.mapId === 'puente-illia' ? 3.2 : 2.8;
@@ -1872,6 +1975,14 @@ renderer.setAnimationLoop((_t, xrFrame) => {
     camera.rotation.order = 'YXZ';
     camera.rotation.y = THREE.MathUtils.lerp(camera.rotation.y, desktopYaw, 0.16);
     camera.rotation.x = THREE.MathUtils.lerp(camera.rotation.x, desktopPitch, 0.18);
+    if (desktopPunchShake > 0) {
+      desktopPunchShake = Math.max(0, desktopPunchShake - dt);
+      const k = desktopPunchShake / 0.24;
+      camera.rotation.z = Math.sin(desktopPunchShake * 55) * 0.045 * k;
+      camera.rotation.x += Math.cos(desktopPunchShake * 45) * 0.03 * k;
+    } else {
+      camera.rotation.z = 0;
+    }
     headWorldPos.copy(camera.position);
 
     // Desktop / Mobile 3D first-person Baseball Bat animation & swept hit detection
@@ -1961,6 +2072,9 @@ renderer.setAnimationLoop((_t, xrFrame) => {
   }
 
   if (!camera2D.active) {
+    const dmgVis = Math.min(0.68, (game.damageFlash || 0) * 0.68);
+    damageVignetteUniforms.uIntensity.value = dmgVis;
+    damageVignetteMesh.visible = dmgVis > 0.005;
     renderer.render(scene, camera);
   }
 });
@@ -2114,3 +2228,19 @@ let activeSharedMap = null;
     console.warn('[la-lleca] Sin XR Kit compartido:', err?.message || err);
   }
 })();
+
+if (typeof window !== 'undefined') {
+  window.__laLlecaDebug = () => ({
+    headPos: { x: headWorldPos.x, y: headWorldPos.y, z: headWorldPos.z },
+    rigPos: { x: playerRig.position.x, y: playerRig.position.y, z: playerRig.position.z },
+    crouched: game.crouched,
+    inCover: game.inCover,
+    wallClip01: currentWallClip01,
+    policeDanger: game.policeDanger,
+    lives: game.lives,
+    mapId: street.mapId,
+    isXR: Boolean(renderer.xr.isPresenting),
+    game,
+    street
+  });
+}

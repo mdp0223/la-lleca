@@ -17,7 +17,8 @@ export const MAPS = {
     id: 'balcony',
     label: 'Balcón Urbano',
     shortDesc: 'Tu balcón clásico frente a una avenida nocturna.',
-    bounds: { minX: -3.2, maxX: 3.2, minZ: -0.82, maxZ: 0.95 },
+    bounds: { minX: -3.40, maxX: 3.40, minZ: -0.88, maxZ: 1.15 },
+    walls: { minX: -3.67, maxX: 3.67, minZ: -1.14, maxZ: 1.41, frontWallZ: -1.22, frontWallTopY: 1.08, sideWallTopY: 1.07, halfWidth: 3.86 },
     canLook360: false,
     skyColor: 0x26304c
   },
@@ -25,7 +26,8 @@ export const MAPS = {
     id: 'puente-illia',
     label: 'Puente Dr. Arturo Illia (MdP)',
     shortDesc: 'Parte superior del puente peatonal sobre Av. Peralta Ramos. Mirá para ambos lados mientras cruza gente.',
-    bounds: { minX: -9.5, maxX: 9.5, minZ: -1.18, maxZ: 1.18 },
+    bounds: { minX: -9.5, maxX: 9.5, minZ: -1.36, maxZ: 1.36 },
+    walls: { minX: -10.2, maxX: 10.2, minZ: -1.64, maxZ: 1.64, deckEdgeZ: 1.72, deckCurbTopY: 0.24, halfWidth: 18.0 },
     canLook360: true,
     skyColor: 0x5c6c84
   }
@@ -180,8 +182,6 @@ export class StreetSystem {
 
   update(dt, playerPos) {
     if (this.mapId === 'puente-illia' && !this.isMR) {
-      this.pedestrians.update(dt, playerPos);
-
       // Gentle Atlantic ocean wave shimmer
       const t = performance.now() * 0.001;
       for (const w of this.oceanWaves) {
@@ -753,5 +753,112 @@ export class StreetSystem {
     this._addInstancedTrees(aveGroup, aveTrees, true);
 
     g.add(aveGroup);
+  }
+
+  isPointHiddenFromPolice(policeWorldPos, headPos) {
+    if (!policeWorldPos || !headPos || this.isMR || this.isSharedMap) return false;
+    const eyeY = policeWorldPos.y + 1.45;
+    const headTopY = headPos.y + 0.12;
+    const walls = this.getMapConfig().walls;
+    if (!walls) return false;
+
+    if (this.mapId === 'balcony') {
+      const zWall = walls.frontWallZ;
+      const dz = headPos.z - policeWorldPos.z;
+      if (policeWorldPos.z < zWall && headPos.z > zWall && Math.abs(dz) > 1e-4) {
+        const t = (zWall - policeWorldPos.z) / dz;
+        if (t > 0 && t < 1) {
+          const yAt = eyeY + t * (headTopY - eyeY);
+          const xAt = policeWorldPos.x + t * (headPos.x - policeWorldPos.x);
+          if (Math.abs(xAt) <= walls.halfWidth && yAt <= walls.frontWallTopY) {
+            return true;
+          }
+        }
+      }
+      const dx = headPos.x - policeWorldPos.x;
+      if (Math.abs(dx) > 1e-4) {
+        for (const sideX of [-3.75, 3.75]) {
+          if ((policeWorldPos.x - sideX) * (headPos.x - sideX) < 0) {
+            const t = (sideX - policeWorldPos.x) / dx;
+            if (t > 0 && t < 1) {
+              const yAt = eyeY + t * (headTopY - eyeY);
+              const zAt = policeWorldPos.z + t * (headPos.z - policeWorldPos.z);
+              if (zAt >= -1.3 && zAt <= 1.5 && yAt <= walls.sideWallTopY) {
+                return true;
+              }
+            }
+          }
+        }
+      }
+      return false;
+    }
+
+    if (this.mapId === 'puente-illia') {
+      const edgeZ = policeWorldPos.z < 0 ? -walls.deckEdgeZ : walls.deckEdgeZ;
+      const dz = headPos.z - policeWorldPos.z;
+      if ((policeWorldPos.z - edgeZ) * (headPos.z - edgeZ) < 0 && Math.abs(dz) > 1e-4) {
+        const t = (edgeZ - policeWorldPos.z) / dz;
+        if (t > 0 && t < 1) {
+          const yAt = eyeY + t * (headTopY - eyeY);
+          const xAt = policeWorldPos.x + t * (headPos.x - policeWorldPos.x);
+          if (Math.abs(xAt) <= walls.halfWidth && yAt <= walls.deckCurbTopY) {
+            return true;
+          }
+        }
+      }
+    }
+
+    return false;
+  }
+
+  resolveHeadWallCollision(headWorldPos, playerRig, { margin = 0.24, hardMargin = 0.14 } = {}) {
+    if (!headWorldPos || !playerRig || this.isMR || this.isSharedMap) {
+      return { clamped: false, penetration: 0, wallClip01: 0, dx: 0, dz: 0 };
+    }
+    const walls = this.getMapConfig().walls;
+    if (!walls) {
+      return { clamped: false, penetration: 0, wallClip01: 0, dx: 0, dz: 0 };
+    }
+
+    const hMinX = walls.minX + hardMargin;
+    const hMaxX = walls.maxX - hardMargin;
+    const hMinZ = walls.minZ + hardMargin;
+    const hMaxZ = walls.maxZ - hardMargin;
+
+    const sMinX = walls.minX + margin;
+    const sMaxX = walls.maxX - margin;
+    const sMinZ = walls.minZ + margin;
+    const sMaxZ = walls.maxZ - margin;
+
+    const penSoft = Math.max(
+      0,
+      sMinX - headWorldPos.x,
+      headWorldPos.x - sMaxX,
+      sMinZ - headWorldPos.z,
+      headWorldPos.z - sMaxZ
+    );
+
+    let dx = 0;
+    if (headWorldPos.x < hMinX) dx = hMinX - headWorldPos.x;
+    else if (headWorldPos.x > hMaxX) dx = hMaxX - headWorldPos.x;
+
+    let dz = 0;
+    if (headWorldPos.z < hMinZ) dz = hMinZ - headWorldPos.z;
+    else if (headWorldPos.z > hMaxZ) dz = hMaxZ - headWorldPos.z;
+
+    if (dx !== 0 || dz !== 0) {
+      playerRig.position.x += dx;
+      playerRig.position.z += dz;
+      headWorldPos.x += dx;
+      headWorldPos.z += dz;
+    }
+
+    const wallClip01 = THREE.MathUtils.clamp(
+      (penSoft - 0.02) / Math.max(0.04, margin - hardMargin + 0.06),
+      0,
+      1
+    );
+
+    return { clamped: dx !== 0 || dz !== 0, penetration: penSoft, wallClip01, dx, dz };
   }
 }

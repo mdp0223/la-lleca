@@ -10,6 +10,8 @@ import { computeBatExitVelocity } from './baseball.js';
 import { sound } from './audio.js';
 
 const _vHood = new THREE.Vector3();
+const _vPedHead = new THREE.Vector3();
+const _vPedTorso = new THREE.Vector3();
 
 export const MODES = {
   classic: {
@@ -88,7 +90,13 @@ export class LaLlecaGame {
     this.standingY = 1.62;
     this.standingCalibrated = false;
     this.crouched = false;
+    this.inCover = false;
+    this.lastHeadPos = new THREE.Vector3(0, 1.62, 0.2);
     this.policeDanger = 0;
+    this.damageFlash = 0;
+    this.pedestrianThreat = 0;
+    this.angryPedestrianCount = 0;
+    this.gameOverReason = '';
     this.banner = '';
     this.bannerTimer = 0;
 
@@ -101,6 +109,26 @@ export class LaLlecaGame {
     this.spatialAudio = null;
     this._sirenCooldown = 0;
     this.onStateChange = null;
+    this.onPlayerDamaged = null;
+  }
+
+  _computeHasLives() {
+    return this.mode === 'red-only' || this.options.police || Boolean(this.street?.pedestrians?.active);
+  }
+
+  syncLivesForEnvironment() {
+    const nextHasLives = this._computeHasLives();
+    this.hasLives = nextHasLives;
+    if (!nextHasLives) {
+      this.lives = 99;
+    } else if (this.lives > 3) {
+      this.lives = 3;
+    }
+    if (!this.street?.pedestrians?.active) {
+      this.pedestrianThreat = 0;
+      this.angryPedestrianCount = 0;
+    }
+    this._emitState();
   }
 
   setSpatialAudio(spatialAudio) {
@@ -116,15 +144,20 @@ export class LaLlecaGame {
 
     this.clearVehicles();
     this.tomatoes.clear();
+    this.street?.pedestrians?.resetAll?.();
     this.score = 0;
     this.combo = 0;
-    this.hasLives = this.mode === 'red-only' || this.options.police;
+    this.hasLives = this._computeHasLives();
     this.lives = this.hasLives ? 3 : 99;
     this.round = 1;
     this.targetsInRound = 0;
     this.gameOver = false;
+    this.gameOverReason = '';
     this.running = true;
     this.policeDanger = 0;
+    this.damageFlash = 0;
+    this.pedestrianThreat = 0;
+    this.angryPedestrianCount = 0;
     this.spawnTimer = 0.4;
     this.calStep = 0;
     this.lastThrow = null;
@@ -157,7 +190,7 @@ export class LaLlecaGame {
   setOptions(partial = {}) {
     const prevArsenal = this.options.arsenal;
     this.options = resolveMatchOptions(this.mode, { ...this.options, ...partial });
-    this.hasLives = this.mode === 'red-only' || this.options.police;
+    this.hasLives = this._computeHasLives();
 
     if (!this.options.police) {
       this.policeDanger = 0;
@@ -228,13 +261,16 @@ export class LaLlecaGame {
         : this.consumeNextProjectile();
     const projSpec = PROJECTILES[projectileType];
 
-    // Throwing while a police car is actively scanning and standing up increases exposure!
+    // Throwing while a police car is actively scanning and standing exposed increases exposure!
     if (this.options.police && !isSelfToss) {
       const scanningCop = this.vehicles.find((v) => v.spec.isPolice && v.inScanZone && !v.resolved);
-      if (scanningCop && !this.crouched) {
-        scanningCop.exposure += 0.35;
-        if (scanningCop.exposure >= 1.0) {
-          this._triggerPoliceSpotted(scanningCop, '🚔 ¡Te vio el patrullero lanzando!');
+      if (scanningCop) {
+        const hidden = this.crouched || this.street.isPointHiddenFromPolice(scanningCop.mesh.group.position, this.lastHeadPos);
+        if (!hidden) {
+          scanningCop.exposure += 0.35;
+          if (scanningCop.exposure >= 1.0) {
+            this._triggerPoliceSpotted(scanningCop, '🚔 ¡Te vio el patrullero lanzando!');
+          }
         }
       }
     }
@@ -338,6 +374,46 @@ export class LaLlecaGame {
         sweetSpot: exit.sweetSpot,
         exitSpeed: exit.exitSpeed
       };
+    }
+
+    // Bat swing self-defense against pedestrians on Puente Illia
+    if (this.street?.pedestrians?.active) {
+      for (const p of this.street.pedestrians.pedestrians) {
+        if (p.state === 'ko' || p.batHitCooldown > 0) continue;
+        const pPos = p.mesh.group.position;
+        _vPedHead.set(pPos.x, pPos.y + 1.48, pPos.z);
+        _vPedTorso.set(pPos.x, pPos.y + 0.95, pPos.z);
+        const headHit = batTracker.testSweptHit(_vPedHead, 0.32, 0.14);
+        const torsoHit = batTracker.testSweptHit(_vPedTorso, 0.44, 0.14);
+        const hit =
+          headHit && headHit.batSpeed >= minSpeed
+            ? headHit
+            : torsoHit && torsoHit.batSpeed >= minSpeed
+              ? torsoHit
+              : null;
+        if (!hit) continue;
+
+        const headshot = Boolean(headHit && headHit.batSpeed >= minSpeed && hit === headHit);
+        p.batHitCooldown = 0.38;
+        sound.playBatCrack(hit.force01, hit.sweetSpot);
+        this.spatialAudio?.playImpact?.('wood', hit.contactPoint, Math.max(0.5, hit.force01));
+        this._handlePedestrianHit({
+          pedestrian: p,
+          worldPos: hit.contactPoint.clone(),
+          impactSpeed: hit.batSpeed,
+          intensity01: hit.force01,
+          force01: hit.force01,
+          source: 'bat',
+          sweetSpot: hit.sweetSpot,
+          headshot
+        });
+        return {
+          hit: true,
+          kind: 'pedestrian',
+          force01: hit.force01,
+          sweetSpot: hit.sweetSpot
+        };
+      }
     }
 
     return null;
@@ -492,13 +568,14 @@ export class LaLlecaGame {
     sound.playSpotted();
     this.effects.spawnPopup(v.mesh.group.position.clone(), '¡TE VIERON!', '#ff4d6d');
     this.setBanner(reason, 2.8);
-    if (this.hasLives && this.lives <= 0) this._endGame();
+    if (this.hasLives && this.lives <= 0) this._endGame('🚔 ¡Te atrapó la policía!');
     this._emitState();
   }
 
-  _endGame() {
+  _endGame(reason = '') {
     this.gameOver = true;
-    this.setBanner(`Fin de la partida · ${this.score} pts`, 99);
+    this.gameOverReason = reason || 'Fin de la partida';
+    this.setBanner(`${this.gameOverReason} · ${this.score} pts`, 99);
     this._emitState();
   }
 
@@ -746,7 +823,7 @@ export class LaLlecaGame {
       this.lives = Math.max(0, this.lives - 1);
       this.effects.spawnPopup(worldPos, '❌ ¡CIVIL!', '#fb7185');
       this.setBanner('🎯 ¡Solo autos ROJOS! No toques civiles (-1 vida)', 2.4);
-      if (this.lives <= 0) this._endGame();
+      if (this.lives <= 0) this._endGame('🎯 ¡Tocaste demasiados civiles!');
       this._emitState();
       return;
     }
@@ -866,16 +943,60 @@ export class LaLlecaGame {
     this._emitState();
   }
 
-  _handleTomatoPedestrianHit({ pedestrian, worldPos, projectileType = 'tomato' }) {
-    sound.playProjectileImpact(projectileType, 0.45, false);
-    sound.playWrong();
-    this.spatialAudio?.playImpact?.('splat', worldPos, 0.75);
-    this.spatialAudio?.playUi?.('error', worldPos);
-    this.street?.pedestrians?.reactHit?.(pedestrian, worldPos, projectileType);
-    this.combo = 0;
-    this.effects.spawnPopup(worldPos, '¡EY, CUIDADO!', '#fb923c');
-    this.setBanner('⚠️ ¡Cuidado con los peatones del puente!', 2.2);
+  _handlePedestrianHit(info) {
+    const res = this.street?.pedestrians?.reactHit?.(info.pedestrian, info);
+    if (!res || res.outcome === 'ignored') return;
+
+    if (info.source !== 'bat') {
+      sound.playProjectileImpact(info.projectileType || 'tomato', Math.max(0.45, info.intensity01 || 0.5), false);
+      this.spatialAudio?.playImpact?.('splat', info.worldPos, 0.75);
+    }
+
+    if (res.outcome === 'provoked') {
+      sound.playPedestrianShout();
+      sound.playWrong();
+      this.spatialAudio?.playUi?.('error', info.worldPos);
+      this.combo = 0;
+      this.effects.spawnPopup(info.worldPos, res.shout || '¡EY, QUÉ HACÉS?!', '#fb923c');
+      this.setBanner('😠 ¡Enojaste a un peatón! Viene a pegarte · ¡Tirale cosas para noquearlo!', 3.2);
+    } else if (res.outcome === 'ko') {
+      sound.playPedestrianKO();
+      this.spatialAudio?.playImpact?.('wood', info.worldPos, 0.9);
+      this.effects.spawnPopup(info.worldPos, '💫 ¡NOQUEADO!', '#38bdf8');
+      this.setBanner('💫 ¡Peatón noqueado en defensa propia! Seguí apuntando a los autos', 2.4);
+    } else {
+      this.effects.spawnPopup(info.worldPos, res.headshot ? '💥 ¡EN LA CARA!' : '🍅 ¡TOMÁ!', '#fde047');
+    }
     this._emitState();
+  }
+
+  _handlePedestrianPunch({ worldPos, damage = 1 }) {
+    if (!this.running || this.gameOver) return;
+    this.hasLives = true;
+    if (this.lives > 3) this.lives = 3;
+    this.combo = 0;
+    this.lives = Math.max(0, this.lives - damage);
+    this.damageFlash = 1.0;
+
+    sound.playPlayerPunched();
+    this.spatialAudio?.playImpact?.('wood', worldPos, 0.95);
+    this.effects.spawnPopup(worldPos, '👊 -1 VIDA', '#ff2b4a');
+    this.onPlayerDamaged?.({ source: 'pedestrian', lives: this.lives, worldPos });
+
+    if (this.lives <= 0) {
+      this._endGame('🥊 ¡Te noqueó un peatón!');
+    } else {
+      this.setBanner(
+        `👊 ¡Te pegó un peatón! (${this.lives} ${this.lives === 1 ? 'vida' : 'vidas'}) ¡Tirale cosas para noquearlo!`,
+        3.0
+      );
+    }
+    this._emitState();
+  }
+
+  _handlePedestrianWhiff({ worldPos }) {
+    sound.playTomatoWhoosh(0.42);
+    this.effects.spawnPopup(worldPos, '💨 ¡ESQUIVADO!', '#4ade80');
   }
 
   _handleTomatoGroundHit({ intensity01, worldPos, projectileType = 'tomato' }) {
@@ -891,8 +1012,29 @@ export class LaLlecaGame {
 
   update(dt, headPos, isXR, desktopCrouch, headQuat = null) {
     this.elapsed += dt;
+    this.damageFlash = Math.max(0, this.damageFlash - dt * 2.1);
     this.effects.update(dt);
     this._syncCrateVisibility();
+
+    if (this.street?.pedestrians?.active) {
+      this.street.pedestrians.update(dt, headPos, {
+        canAttack: this.running && !this.gameOver,
+        onWindup: () => sound.playPedestrianPunchWindup(),
+        onPunch: (info) => this._handlePedestrianPunch(info),
+        onWhiff: (info) => this._handlePedestrianWhiff(info)
+      });
+      const threat = this.street.pedestrians.getThreatSummary(headPos);
+      this.angryPedestrianCount = threat.angryCount;
+      this.pedestrianThreat = THREE.MathUtils.lerp(
+        this.pedestrianThreat,
+        threat.maxThreat01,
+        Math.min(1, dt * 8)
+      );
+    } else {
+      this.angryPedestrianCount = 0;
+      this.pedestrianThreat = 0;
+    }
+    if (headPos) this.lastHeadPos.copy(headPos);
 
     if (this.bannerTimer > 0) {
       this.bannerTimer -= dt;
@@ -901,15 +1043,17 @@ export class LaLlecaGame {
       }
     }
 
-    // Track real 6DoF crouch in Quest 3 (works standing or seated, never misreads idle as crouched!)
+    // Track real 6DoF crouch in Quest 3 + wall-height cover (works standing or seated!)
     if (isXR) {
       if (!this.standingCalibrated && headPos.y > 0.5 && headPos.y < 2.25) {
-        this.standingY = headPos.y;
+        this.standingY = Math.max(1.22, headPos.y);
         this.standingCalibrated = true;
       } else if (headPos.y > this.standingY && headPos.y < 2.25) {
         this.standingY = THREE.MathUtils.lerp(this.standingY, headPos.y, 0.04);
       }
-      this.crouched = this.standingCalibrated && headPos.y > 0.28 && headPos.y < this.standingY - 0.25;
+      const dropCrouch = this.standingCalibrated && headPos.y > 0.28 && headPos.y < this.standingY - 0.22;
+      const wallHeightCrouch = !this.street.isMR && !this.street.isSharedMap && headPos.y > 0.28 && headPos.y <= 1.04;
+      this.crouched = dropCrouch || wallHeightCrouch;
     } else {
       this.crouched = desktopCrouch;
     }
@@ -935,6 +1079,8 @@ export class LaLlecaGame {
     let maxPoliceProx = 0;
     let maxDanger = 0;
     let closestPolicePos = null;
+    let anyCopScanning = false;
+    let anyCopCovered = false;
 
     // Same-lane traffic spacing (car-following + hard bumper guard so fast cars never overlap slow ones)
     for (let i = 0; i < this.vehicles.length; i++) {
@@ -1137,6 +1283,7 @@ export class LaLlecaGame {
         const nowInScan = distAlong < 14.0;
 
         if (nowInScan && !v.resolved) {
+          anyCopScanning = true;
           v.inScanZone = true;
           maxPoliceProx = Math.max(maxPoliceProx, 0.85);
           if (!v.scanAnnounced) {
@@ -1145,7 +1292,16 @@ export class LaLlecaGame {
             this.setBanner('🚔 ¡PATRULLERO ESCANEANDO! ¡Agachate ya!', 3.2);
           }
 
-          if (!this.crouched) {
+          const hiddenBehindWall = this.street.isPointHiddenFromPolice(v.mesh.group.position, headPos);
+          const safeFromCop = this.crouched || hiddenBehindWall;
+          if (safeFromCop) {
+            anyCopCovered = true;
+            if (hiddenBehindWall) {
+              pe.cone.lookAt(headPos.x, Math.max(headPos.y, 1.15), headPos.z);
+            }
+          }
+
+          if (!safeFromCop) {
             const pulse = 0.34 + 0.16 * Math.abs(Math.sin(this.elapsed * 12));
             pe.coneMat.opacity = pulse;
             pe.coneMat.color.setHex(0xff2b4a);
@@ -1190,9 +1346,11 @@ export class LaLlecaGame {
       pedestrians: this.street.pedestrians?.active ? this.street.pedestrians.pedestrians : [],
       groundY: this.street.origin.y,
       onVehicleHit: (info) => this._handleTomatoVehicleHit(info),
-      onPedestrianHit: (info) => this._handleTomatoPedestrianHit(info),
+      onPedestrianHit: (info) => this._handlePedestrianHit(info),
       onGroundHit: (info) => this._handleTomatoGroundHit(info)
     });
+
+    this.inCover = this.crouched || (anyCopScanning && anyCopCovered);
 
     this.policeDanger = this.options.police
       ? THREE.MathUtils.lerp(this.policeDanger, Math.min(1, maxDanger), 0.25)
@@ -1225,10 +1383,15 @@ export class LaLlecaGame {
       combo: this.combo,
       lives: this.lives,
       round: this.round,
-      crouched: this.crouched,
+      crouched: this.crouched || this.inCover,
+      inCover: this.inCover,
       policeDanger: this.policeDanger,
+      damageFlash: this.damageFlash,
+      pedestrianThreat: this.pedestrianThreat,
+      angryPedestrianCount: this.angryPedestrianCount,
       banner: this.banner,
       gameOver: this.gameOver,
+      gameOverReason: this.gameOverReason,
       calStep: this.calStep,
       lastThrow: this.lastThrow
     };
